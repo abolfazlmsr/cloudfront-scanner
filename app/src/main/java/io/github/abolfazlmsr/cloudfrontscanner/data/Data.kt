@@ -58,6 +58,7 @@ data class AppSettings(
 }
 
 class SettingsStore(private val context: Context) {
+    private val updateMutex = kotlinx.coroutines.sync.Mutex()
     private object Keys {
         val language = stringPreferencesKey("language")
         val theme = stringPreferencesKey("theme")
@@ -94,6 +95,8 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun update(transform: (AppSettings) -> AppSettings) {
+        updateMutex.lock()
+        try {
         val current = settings.first()
         val next = transform(current)
         context.dataStore.edit { prefs ->
@@ -109,6 +112,9 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.ipFamily] = next.ipFamily
             prefs[Keys.stage2Concurrency] = next.stage2Concurrency.toLong()
             prefs[Keys.speedSizeKb] = next.speedSizeKb.toLong()
+        }
+        } finally {
+            updateMutex.unlock()
         }
     }
 
@@ -151,7 +157,7 @@ class RangesRepository(
             if (parsed is RangesParser.Result.Ok) return@withContext parsed.snapshot
             // Corrupt download: roll back to the backup, else to the bundle.
             if (backupFile.exists()) {
-                val backup = RangesParser.parse(backupFile.readText(), etag, fetchedAt)
+                val backup = RangesParser.parse(backupFile.readText(), null, fetchedAt)
                 if (backup is RangesParser.Result.Ok) {
                     backupFile.copyTo(currentFile, overwrite = true)
                     return@withContext backup.snapshot
@@ -284,7 +290,7 @@ data class ResultEntity(
             cfId = r.cfId, via = r.via, server = r.server, xCache = r.xCache,
             alpn = r.alpn, tlsVersion = r.tlsVersion, grade = r.grade.name,
             reason = r.reason.name, score = r.score, attempts = r.attempts,
-            checkedAt = r.checkedAtMillis, pingMs = r.pingMs,
+            checkedAt = r.checkedAtMillis, port = r.port, pingMs = r.pingMs,
         )
     }
 }
@@ -301,7 +307,7 @@ interface ScanDao {
     @Query("SELECT * FROM sessions ORDER BY startedAt DESC LIMIT 50")
     fun sessions(): Flow<List<SessionEntity>>
 
-    @Query("SELECT * FROM results WHERE sessionId=:sessionId ORDER BY score DESC, totalMs ASC")
+    @Query("SELECT * FROM results WHERE sessionId=:sessionId ORDER BY score DESC, pingMs IS NULL, pingMs ASC")
     suspend fun results(sessionId: Long): List<ResultEntity>
 
     @Query("DELETE FROM results WHERE sessionId=:sessionId")

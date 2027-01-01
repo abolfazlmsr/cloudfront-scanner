@@ -253,3 +253,37 @@ class PingScoringTest {
         }
     }
 }
+
+class ProxyConfigRoundTripTest {
+    private fun ok(link: String) =
+        (ProxyConfig.parse(link) as ProxyConfig.Result.Ok).config
+
+    @Test fun derivedSniHostAreExported() {
+        val uuid = "11111111-2222-3333-4444-555555555555"
+        val exported = ok("vless://$uuid@old.example.com:443?security=tls&type=ws&path=/ws")
+            .withIp("23.228.249.10").toShareLink()
+        assertTrue(exported.contains("sni=old.example.com"))
+        assertTrue(exported.contains("host=old.example.com"))
+        assertTrue(exported.contains("@23.228.249.10:443"))
+    }
+
+    @Test fun plusInPasswordSurvives() {
+        val config = ok("trojan://p+ss@a.example.com:443?security=tls&type=ws&path=/ws+ed")
+        assertEquals("p+ss", config.credential)
+        assertEquals("/ws+ed", config.path)
+    }
+
+    @Test fun hostWithPortWithoutSniParses() {
+        val config = ok("trojan://pw@a.example.com:443?security=tls&type=ws&host=cdn.example.com:8443")
+        assertEquals("cdn.example.com", config.sni)
+    }
+
+    @Test fun badAddressRejectedAndIpv6BracketNormalized() {
+        assertTrue(
+            ProxyConfig.parse("trojan://pw@999.999.999.999:443?security=tls&type=ws")
+                is ProxyConfig.Result.Invalid
+        )
+        val config = ok("trojan://pw@a.example.com:443?security=tls&type=ws")
+        assertTrue(config.withIp("[2600:9000::1]").toShareLink().contains("@[2600:9000::1]:443"))
+    }
+}

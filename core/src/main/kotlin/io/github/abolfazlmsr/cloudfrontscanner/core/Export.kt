@@ -21,10 +21,15 @@ object Export {
         return (listOf(header) + rows).joinToString("\n") + "\n"
     }
 
-    private fun csvEscape(value: String): String =
-        if (value.any { it == ',' || it == '"' || it == '\n' }) {
-            "\"" + value.replace("\"", "\"\"") + "\""
+    private fun csvEscape(value: String): String {
+        // Neutralize spreadsheet formula injection from server headers.
+        val safe = if (value.firstOrNull() in setOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$value"
         } else value
+        return if (safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+            "\"" + safe.replace("\"", "\"\"") + "\""
+        } else safe
+    }
 
     fun json(results: List<ProbeResult>): String {
         val sb = StringBuilder("[\n")
@@ -48,6 +53,7 @@ object Export {
             sb.append("\"server\":${r.server?.let { jsonString(it) } ?: "null"},")
             sb.append("\"xCache\":${r.xCache?.let { jsonString(it) } ?: "null"},")
             sb.append("\"alpn\":${r.alpn?.let { jsonString(it) } ?: "null"},")
+            sb.append("\"tlsVersion\":${r.tlsVersion?.let { jsonString(it) } ?: "null"},")
             sb.append("\"reason\":${jsonString(r.reason.name)}")
             sb.append("}")
             if (index < results.size - 1) sb.append(",")
@@ -73,7 +79,7 @@ object Export {
     /** Share links with the candidate IP substituted. Contains user secrets:
      *  only ever hand this to an explicit user export/share action. */
     fun configs(config: ProxyConfig, ips: List<String>): String =
-        ips.joinToString("\n") { ip ->
+        ips.distinct().joinToString("\n") { ip ->
             val remark = if (config.remark.isBlank()) ip else "${config.remark} $ip"
             config.withIp(ip).copy(remark = remark).toShareLink()
         } + if (ips.isEmpty()) "" else "\n"

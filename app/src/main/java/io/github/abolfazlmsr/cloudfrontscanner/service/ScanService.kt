@@ -27,9 +27,13 @@ class ScanService : Service() {
             ACTION_PAUSE -> ScanControl.listener?.onPause()
             ACTION_RESUME -> ScanControl.listener?.onResume()
             ACTION_STOP -> {
-                ScanControl.listener?.onStop()
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                try {
+                    ScanControl.listener?.onStop()
+                } finally {
+                    running = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
@@ -38,6 +42,7 @@ class ScanService : Service() {
                 manager.notify(NOTIFICATION_ID, buildNotification(text))
             }
             else -> {
+                running = true
                 val text = intent?.getStringExtra(EXTRA_TEXT) ?: "Scanning…"
                 if (Build.VERSION.SDK_INT >= 34) {
                     startForeground(
@@ -83,6 +88,7 @@ class ScanService : Service() {
     }
 
     companion object {
+        @Volatile private var running = false
         private const val CHANNEL_ID = "scan"
         private const val NOTIFICATION_ID = 1001
         const val ACTION_PAUSE = "io.github.abolfazlmsr.cloudfrontscanner.PAUSE"
@@ -99,6 +105,7 @@ class ScanService : Service() {
         }
 
         fun update(context: Context, text: String) {
+            if (!running) return // never resurrect the notification after stop
             // Notify directly: startService from the background is blocked
             // on modern Android even when the foreground service is running.
             // Rebuild the full notification so Pause/Resume/Stop actions
@@ -110,6 +117,7 @@ class ScanService : Service() {
         }
 
         fun stop(context: Context) {
+            running = false
             context.stopService(Intent(context, ScanService::class.java))
         }
     }
