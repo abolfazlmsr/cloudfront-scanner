@@ -54,6 +54,9 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // Universal debug build so the app can be screenshot-tested on
+            // x86_64 emulators; release stays arm64-v8a only.
+            ndk { abiFilters.clear() }
         }
     }
 
