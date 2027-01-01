@@ -4,34 +4,29 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- CloudFront edge globe -->
-    <path
-        android:strokeColor="#7B61FF"
-        android:strokeWidth="4.5"
-        android:fillColor="#00000000"
-        android:pathData="M54,22 a32,32 0 1,0 0.001,0 Z" />
+    <!-- Edge constellation: nodes are CloudFront edge locations.
+         Deliberately no cloud shape (that reads as Cloudflare). -->
     <path
         android:strokeColor="#22D3EE"
+        android:strokeAlpha="0.65"
         android:strokeWidth="2.6"
+        android:strokeLineCap="round"
         android:fillColor="#00000000"
-        android:pathData="M54,22 C41,34 41,74 54,86 C67,74 67,34 54,22 Z" />
-    <path
-        android:strokeColor="#22D3EE"
-        android:strokeWidth="2.6"
-        android:fillColor="#00000000"
-        android:pathData="M22,54 L86,54" />
-    <!-- edge nodes -->
-    <path android:fillColor="#FFFFFF" android:pathData="M37,37 a3.6,3.6 0 1,0 0.001,0 Z" />
-    <path android:fillColor="#22D3EE" android:pathData="M71,35 a3.6,3.6 0 1,0 0.001,0 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M73,66 a3.4,3.4 0 1,0 0.001,0 Z" />
+        android:pathData="M34,42 L56,30 L78,44 M34,42 L46,60 L70,66 L78,44 M56,30 L46,60 M56,30 L70,66" />
+    <path android:fillColor="#FFFFFF" android:pathData="M34,42 a4.2,4.2 0 1,0 0.001,0 Z" />
+    <path android:fillColor="#FF9900" android:pathData="M56,30 a5.2,5.2 0 1,0 0.001,0 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M78,44 a4.2,4.2 0 1,0 0.001,0 Z" />
+    <path android:fillColor="#22D3EE" android:pathData="M46,60 a4,4 0 1,0 0.001,0 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M70,66 a4,4 0 1,0 0.001,0 Z" />
+    <path android:fillColor="#2A1E5C" android:pathData="M56,30 a2,2 0 1,0 0.001,0 Z" />
     <!-- Amazon smile -->
     <path
         android:strokeColor="#FF9900"
-        android:strokeWidth="5"
+        android:strokeWidth="5.5"
         android:strokeLineCap="round"
         android:fillColor="#00000000"
-        android:pathData="M33,64 Q54,80 75,60" />
+        android:pathData="M30,72 Q56,90 82,68" />
     <path
         android:fillColor="#FF9900"
-        android:pathData="M75,60 L64,61 L73,51 Z" />
+        android:pathData="M82,68 L70,69.5 L79.5,58.5 Z" />
 </vector>

@@ -40,27 +40,36 @@ object Scoring {
     }
 
     /**
-     * 0..100, fully explainable: grade base + latency bands.
-     * Latency is not throughput and is never labelled as speed of transfer.
+     * 0..100, fully explainable: grade base + honest-ping bands.
+     * Ping bands are calibrated for a phone on a filtered mobile
+     * network, where 120-250 ms to a European edge is genuinely good;
+     * the old bands scored the inflated TCP+TLS+TTFB total and made
+     * every result land in the same "usable" bucket.
      */
     fun score(r: ProbeResult, grade: Grade): Int {
         var s = when (grade) {
-            Grade.A -> 60
-            Grade.B -> 45
-            Grade.C -> 30
+            Grade.A -> 55
+            Grade.B -> 40
+            Grade.C -> 25
             Grade.REJECTED -> 0
         }
-        val total = r.totalMs ?: return s
+        val ping = r.pingMs ?: r.tcpMs ?: return s
         s += when {
-            total <= 300 -> 40
-            total <= 600 -> 32
-            total <= 1_000 -> 24
-            total <= 1_800 -> 16
-            total <= 3_000 -> 8
+            ping <= 80 -> 45
+            ping <= 120 -> 40
+            ping <= 180 -> 34
+            ping <= 250 -> 27
+            ping <= 350 -> 20
+            ping <= 500 -> 12
+            ping <= 800 -> 6
             else -> 0
         }
         return s.coerceIn(0, 100)
     }
+
+    /** Re-score after the ping measurement lands. */
+    fun rescore(r: ProbeResult): ProbeResult =
+        if (r.grade == Grade.REJECTED) r else r.copy(score = score(r, r.grade))
 
     fun stats(latenciesMs: List<Long>, attempts: Int): Stage2Stats {
         val successes = latenciesMs.size

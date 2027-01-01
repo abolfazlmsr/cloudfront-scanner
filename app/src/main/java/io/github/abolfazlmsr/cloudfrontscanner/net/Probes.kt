@@ -1,6 +1,5 @@
 package io.github.abolfazlmsr.cloudfrontscanner.net
 
-import io.github.abolfazlmsr.cloudfrontscanner.core.Grade
 import io.github.abolfazlmsr.cloudfrontscanner.core.ProbeResult
 import io.github.abolfazlmsr.cloudfrontscanner.core.ProxyConfig
 import io.github.abolfazlmsr.cloudfrontscanner.core.RejectReason
@@ -206,6 +205,33 @@ object TcpSweep {
     }
 }
 
+
+/**
+ * Honest ping: repeated bare TCP connects to port 443, one at a time
+ * per IP, median of the samples. Measured after verification at low
+ * concurrency so the number is the path's real round-trip, not queueing
+ * delay from dozens of parallel TLS handshakes (the old totalMs).
+ */
+object PingProbe {
+    suspend fun measure(ip: String, repeats: Int = 3, timeoutMs: Int = 1_500): Long? =
+        withContext(Dispatchers.IO) {
+            val samples = mutableListOf<Long>()
+            repeat(repeats) {
+                val started = System.nanoTime()
+                val ok = runCatching {
+                    java.net.Socket().use { socket ->
+                        socket.connect(
+                            InetSocketAddress(InetAddress.getByName(ip), 443), timeoutMs
+                        )
+                    }
+                    true
+                }.getOrDefault(false)
+                if (ok) samples.add((System.nanoTime() - started) / 1_000_000)
+            }
+            if (samples.isEmpty()) null else samples.sorted()[samples.size / 2]
+        }
+}
+
 object Stage1Probe {
     private val base = OkHttpClient.Builder()
         .followRedirects(false)
@@ -216,18 +242,16 @@ object Stage1Probe {
 
     /**
      * Phase 2 of stage 1: full verification of one IP whose port answered.
-     * Port 443 = TLS with full certificate/hostname validation + HTTP with
-     * CloudFront evidence headers. Port 80 = plain HTTP diagnostic only
-     * (CloudFront viewer ports are exactly 80 and 443); it can prove edge
-     * reachability but is capped below any 443 success because it proves
-     * nothing about TLS/SNI filtering.
+     * Always port 443: TLS with full certificate/hostname validation +
+     * a real HTTP request whose response must carry CloudFront evidence
+     * headers. (The old 80/443 port option was removed at the user's
+     * request; plain-HTTP results only confused the verdicts.)
      */
     suspend fun probe(
         target: SampleTarget,
         domain: String,
         path: String,
         mode: ScanMode,
-        port: Int = 443,
         knownTcpMs: Long? = null,
     ): ProbeResult = withContext(Dispatchers.IO) {
         val timings = Timings()
@@ -239,23 +263,18 @@ object Stage1Probe {
             .writeTimeout(mode.httpTimeoutMs, TimeUnit.MILLISECONDS)
             .callTimeout(mode.overallTimeoutMs, TimeUnit.MILLISECONDS)
             .build()
-        val scheme = if (port == 443) "https" else "http"
-        val hostPort = if ((scheme == "https" && port == 443) || (scheme == "http" && port == 80)) {
-            domain
-        } else "$domain:$port"
-        val url = "$scheme://$hostPort${if (path.startsWith("/")) path else "/$path"}"
+        val url = "https://$domain${if (path.startsWith("/")) path else "/$path"}"
         val request = Request.Builder()
             .url(url)
             .header("Range", "bytes=0-1023")
             .header("Accept-Encoding", "identity")
-            .header("User-Agent", "CloudFrontScanner/1.1")
+            .header("User-Agent", "CloudFrontScanner/1.2")
             .header("Connection", "close")
             .get()
             .build()
         var result = ProbeResult(
             ip = target.ip, cidr = target.cidr, region = target.region,
             ipv6 = target.ipv6, checkedAtMillis = System.currentTimeMillis(),
-            port = port,
         )
         try {
             client.newCall(request).execute().use { response ->
@@ -294,11 +313,7 @@ object Stage1Probe {
             alpn = timings.protocol?.toString(),
             tlsVersion = timings.handshake?.tlsVersion?.javaName,
         )
-        val graded = Scoring.grade(result)
-        if (port != 443 && graded.grade == Grade.A) {
-            // Plain-HTTP reachability is diagnostic, never top grade.
-            graded.copy(grade = Grade.B, score = minOf(graded.score, 69))
-        } else graded
+        Scoring.grade(result)
     }
 
     private fun delta(from: Long, to: Long): Long? =
@@ -337,7 +352,7 @@ object Stage1Probe {
             val request = Request.Builder()
                 .url("https://$domain${if (path.startsWith("/")) path else "/$path"}")
                 .header("Range", "bytes=0-255")
-                .header("User-Agent", "CloudFrontScanner/1.1")
+                .header("User-Agent", "CloudFrontScanner/1.2")
                 .build()
             try {
                 client.newCall(request).execute().use { response ->
@@ -377,6 +392,10 @@ private class TunnelSession(
         private set
     private var webSocket: WebSocket? = null
     private var client: OkHttpClient? = null
+    @Volatile var bytesIn: Long = 0
+        private set
+    @Volatile var bytesOut: Long = 0
+        private set
     private var headerStripped = config.protocol != "vless"
     private var pending = ByteArray(0)
     private val buffer = ByteArrayOutputStream()
@@ -400,7 +419,7 @@ private class TunnelSession(
             .build()
         client = okClient
         val requestBuilder = Request.Builder().url(url)
-            .header("User-Agent", "CloudFrontScanner/1.1")
+            .header("User-Agent", "CloudFrontScanner/1.2")
         if (config.effectiveHost != urlHost) {
             requestBuilder.header("Host", config.effectiveHost)
         }
@@ -415,15 +434,18 @@ private class TunnelSession(
                     webSocket.close(1000, null)
                     return
                 }
+                bytesOut += header.size
                 webSocket.send(header.toByteString())
                 opened.complete(true)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                bytesIn += bytes.size
                 incoming.trySend(bytes.toByteArray())
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
+                bytesIn += text.length
                 incoming.trySend(text.toByteArray(Charsets.ISO_8859_1))
             }
 
@@ -446,8 +468,11 @@ private class TunnelSession(
         }
     }
 
-    fun send(data: ByteArray): Boolean =
-        webSocket?.send(data.toByteString()) ?: false
+    fun send(data: ByteArray): Boolean {
+        val sent = webSocket?.send(data.toByteString()) ?: false
+        if (sent) bytesOut += data.size
+        return sent
+    }
 
     /**
      * Reads tunnel bytes until [stopWhen] accepts the accumulated buffer,
@@ -543,10 +568,9 @@ object Stage2Probe {
     const val TARGET_HOST = "connectivitycheck.gstatic.com"
     const val TARGET_PATH = "/generate_204"
     private const val TARGET_PORT = 80
-    const val DOWNLOAD_HOST = "cachefly.cachefly.net"
-    const val DOWNLOAD_PATH = "/10mb.test"
-    const val UPLOAD_HOST = "httpbin.org"
-    const val UPLOAD_PATH = "/post"
+    // Cloudflare's public speed endpoints: exact byte counts both ways,
+    // verified reachable over plain HTTP through a tunnel target.
+    const val SPEED_HOST = "speed.cloudflare.com"
 
     /** Real tunnel round-trips (minimum 3) with median/jitter/loss. */
     suspend fun probe(config: ProxyConfig, ip: String, repeats: Int): Stage2Result {
@@ -554,11 +578,15 @@ object Stage2Probe {
         val latencies = mutableListOf<Long>()
         var wsOk = false
         var lastError: String? = null
+        var bytesIn = 0L
+        var bytesOut = 0L
         repeat(attempts) {
             val outcome = attemptOnce(config, ip)
             if (outcome.wsOk) wsOk = true
             if (outcome.latencyMs != null) latencies.add(outcome.latencyMs)
             if (outcome.error != null) lastError = outcome.error
+            bytesIn += outcome.bytesIn
+            bytesOut += outcome.bytesOut
         }
         return Stage2Result(
             ip = ip,
@@ -567,19 +595,27 @@ object Stage2Probe {
             stats = Scoring.stats(latencies, attempts),
             lastError = lastError,
             checkedAtMillis = System.currentTimeMillis(),
+            bytesIn = bytesIn,
+            bytesOut = bytesOut,
+            samplesMs = latencies.toList(),
         )
     }
 
-    private data class Outcome(val wsOk: Boolean, val latencyMs: Long?, val error: String?)
+    private data class Outcome(
+        val wsOk: Boolean, val latencyMs: Long?, val error: String?,
+        val bytesIn: Long = 0, val bytesOut: Long = 0,
+    )
 
     private suspend fun attemptOnce(config: ProxyConfig, ip: String): Outcome {
         val session = TunnelSession(config, ip, TARGET_HOST, TARGET_PORT)
         val startedAt = System.nanoTime() / 1_000_000
         try {
-            if (!session.open()) return Outcome(session.wsOpened, null, session.failure)
+            if (!session.open()) return Outcome(
+                session.wsOpened, null, session.failure, session.bytesIn, session.bytesOut
+            )
             session.send(
                 ("GET $TARGET_PATH HTTP/1.1\r\nHost: $TARGET_HOST\r\n" +
-                    "User-Agent: CloudFrontScanner/1.1\r\nConnection: close\r\n\r\n")
+                    "User-Agent: CloudFrontScanner/1.2\r\nConnection: close\r\n\r\n")
                     .toByteArray(Charsets.US_ASCII)
             )
             val data = session.readUntil(12_000) { bytes ->
@@ -588,9 +624,14 @@ object Stage2Probe {
             val status = parseHttpStatus(String(data, Charsets.ISO_8859_1))
             val latency = System.nanoTime() / 1_000_000 - startedAt
             return when {
-                status == 204 || status == 200 -> Outcome(true, latency, null)
-                status != null -> Outcome(true, null, "tunnel HTTP $status")
-                else -> Outcome(true, null, session.failure ?: "no tunnel response")
+                status == 204 || status == 200 ->
+                    Outcome(true, latency, null, session.bytesIn, session.bytesOut)
+                status != null ->
+                    Outcome(true, null, "tunnel HTTP $status", session.bytesIn, session.bytesOut)
+                else -> Outcome(
+                    true, null, session.failure ?: "no tunnel response",
+                    session.bytesIn, session.bytesOut,
+                )
             }
         } finally {
             session.close()
@@ -617,14 +658,14 @@ object Stage2Probe {
 
         // --- download ---
         run {
-            val session = TunnelSession(config, ip, DOWNLOAD_HOST, 80)
+            val session = TunnelSession(config, ip, SPEED_HOST, 80)
             try {
                 if (!session.open()) {
                     error = session.failure ?: "download connect failed"
                 } else {
                     session.send(
-                        ("GET $DOWNLOAD_PATH HTTP/1.1\r\nHost: $DOWNLOAD_HOST\r\n" +
-                            "User-Agent: CloudFrontScanner/1.1\r\nConnection: close\r\n\r\n")
+                        ("GET /__down?bytes=$bytes HTTP/1.1\r\nHost: $SPEED_HOST\r\n" +
+                            "User-Agent: CloudFrontScanner/1.2\r\nConnection: close\r\n\r\n")
                             .toByteArray(Charsets.US_ASCII)
                     )
                     val started = System.nanoTime()
@@ -646,13 +687,13 @@ object Stage2Probe {
 
         // --- upload ---
         run {
-            val session = TunnelSession(config, ip, UPLOAD_HOST, 80)
+            val session = TunnelSession(config, ip, SPEED_HOST, 80)
             try {
                 if (!session.open()) {
                     error = error ?: session.failure ?: "upload connect failed"
                 } else {
-                    val head = ("POST $UPLOAD_PATH HTTP/1.1\r\nHost: $UPLOAD_HOST\r\n" +
-                        "User-Agent: CloudFrontScanner/1.1\r\n" +
+                    val head = ("POST /__up HTTP/1.1\r\nHost: $SPEED_HOST\r\n" +
+                        "User-Agent: CloudFrontScanner/1.2\r\n" +
                         "Content-Type: application/octet-stream\r\n" +
                         "Content-Length: $bytes\r\nConnection: close\r\n\r\n")
                         .toByteArray(Charsets.US_ASCII)

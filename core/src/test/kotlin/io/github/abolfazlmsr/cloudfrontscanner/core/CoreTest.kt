@@ -206,7 +206,7 @@ class QualityAndModeTest {
             ipv6 = false, grade = grade, score = score,
         )
         assertEquals(Quality.EXCELLENT, r(Grade.A, 92).quality())
-        assertEquals(Quality.GOOD, r(Grade.A, 70).quality())
+        assertEquals(Quality.GOOD, r(Grade.A, 75).quality())
         assertEquals(Quality.USABLE, r(Grade.B, 55).quality())
         assertEquals(Quality.WEAK, r(Grade.C, 35).quality())
         assertEquals(Quality.REJECTED, r(Grade.REJECTED, 0).quality())
@@ -222,6 +222,34 @@ class QualityAndModeTest {
         for (mode in ScanMode.entries) {
             assertTrue(mode.tcpConcurrency > mode.verifyConcurrency)
             assertTrue(mode.totalBudget > 0)
+        }
+    }
+}
+
+class PingScoringTest {
+    private fun candidate(grade: Grade, ping: Long?) = ProbeResult(
+        ip = "1.2.3.4", cidr = "1.2.3.0/24", region = "GLOBAL", ipv6 = false,
+        grade = grade, pingMs = ping, tcpMs = 900, totalMs = 900,
+    )
+
+    @Test fun scoreUsesHonestPingNotLoadedTotal() {
+        // Screenshot regression: everything was "usable" because the
+        // inflated TCP+TLS+TTFB total (521-937ms) fed the score.
+        val fast = Scoring.rescore(candidate(Grade.C, ping = 140))
+        val slow = Scoring.rescore(candidate(Grade.C, ping = 700))
+        assertTrue(fast.score > slow.score)
+        assertEquals(Quality.USABLE, fast.quality())
+        assertEquals(Quality.WEAK, slow.quality())
+        val excellent = Scoring.rescore(candidate(Grade.A, ping = 70))
+        assertEquals(Quality.EXCELLENT, excellent.quality())
+        val good = Scoring.rescore(candidate(Grade.A, ping = 200))
+        assertEquals(Quality.GOOD, good.quality())
+    }
+
+    @Test fun chunkedModesAreSane() {
+        for (mode in ScanMode.entries) {
+            assertTrue(mode.chunkSize in 50..1000)
+            assertTrue(mode.verifyConcurrency <= 12)
         }
     }
 }

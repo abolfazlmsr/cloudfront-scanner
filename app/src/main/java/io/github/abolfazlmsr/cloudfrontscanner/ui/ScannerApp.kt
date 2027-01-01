@@ -332,7 +332,12 @@ private fun AppBackground(dark: Boolean) {
     }
 }
 
-/** Edge-globe logo: meridians + nodes + Amazon smile arc. No cloud. */
+/**
+ * Logo: a rounded-square Amazon-navy tile with a violet-to-cyan edge
+ * constellation (nodes = CloudFront edge locations, lines = the paths
+ * between them) and the amber Amazon smile underneath. No cloud shape
+ * anywhere, so it never reads as Cloudflare.
+ */
 @Composable
 private fun LogoMark(size: Int = 46, scanning: Boolean = false) {
     val transition = rememberInfiniteTransition(label = "radar")
@@ -344,64 +349,95 @@ private fun LogoMark(size: Int = 46, scanning: Boolean = false) {
         label = "angle",
     )
     Canvas(Modifier.size(size.dp)) {
-        val r = this.size.minDimension / 2f
-        val center = Offset(this.size.width / 2f, this.size.height / 2f)
-        drawCircle(
+        val w = this.size.width
+        val h = this.size.height
+        val corner = w * 0.26f
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                listOf(Color(0xFF131E33), Color(0xFF1D2B4D), Color(0xFF2A1E5C))
+            ),
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+        )
+        drawRoundRect(
             brush = Brush.linearGradient(listOf(Violet, Cyan)),
-            radius = r, center = center,
+            cornerRadius = androidx.compose.ui.geometry.CornerRadius(corner, corner),
+            style = Stroke(width = w * 0.045f),
         )
-        drawCircle(
-            color = Navy.copy(alpha = 0.88f), radius = r * 0.86f, center = center
+        // constellation nodes (fractions of tile)
+        val nodes = listOf(
+            Offset(w * 0.28f, h * 0.34f),
+            Offset(w * 0.52f, h * 0.22f),
+            Offset(w * 0.74f, h * 0.38f),
+            Offset(w * 0.40f, h * 0.52f),
+            Offset(w * 0.66f, h * 0.58f),
         )
-        // meridians
-        for (scale in listOf(0.86f, 0.55f, 0.24f)) {
-            drawOval(
-                color = Cyan.copy(alpha = 0.75f),
-                topLeft = Offset(center.x - r * scale, center.y - r * 0.86f),
-                size = Size(r * scale * 2, r * 1.72f),
-                style = Stroke(width = r * 0.055f),
+        val links = listOf(0 to 1, 1 to 2, 0 to 3, 3 to 4, 4 to 2, 1 to 3, 1 to 4)
+        links.forEach { (a, b) ->
+            drawLine(
+                Cyan.copy(alpha = 0.55f), nodes[a], nodes[b],
+                strokeWidth = w * 0.035f, cap = StrokeCap.Round,
             )
         }
-        drawLine(
-            Cyan.copy(alpha = 0.75f),
-            Offset(center.x - r * 0.86f, center.y),
-            Offset(center.x + r * 0.86f, center.y),
-            strokeWidth = r * 0.055f,
-        )
-        // edge nodes
-        val nodes = listOf(
-            Offset(center.x - r * 0.52f, center.y - r * 0.42f),
-            Offset(center.x + r * 0.46f, center.y - r * 0.55f),
-            Offset(center.x + r * 0.58f, center.y + r * 0.28f),
-            Offset(center.x - r * 0.30f, center.y + r * 0.52f),
-        )
-        nodes.forEach { node ->
-            drawCircle(Color.White, radius = r * 0.10f, center = node)
-            drawCircle(Violet, radius = r * 0.055f, center = node)
+        nodes.forEachIndexed { index, node ->
+            drawCircle(
+                if (index == 1) Amber else Color.White,
+                radius = w * if (index == 1) 0.075f else 0.058f, center = node,
+            )
+            drawCircle(VioletDeep, radius = w * 0.028f, center = node)
         }
         // Amazon smile arc with arrow head
         drawArc(
             color = Amber,
-            startAngle = 25f, sweepAngle = 115f, useCenter = false,
-            topLeft = Offset(center.x - r * 0.68f, center.y - r * 0.42f),
-            size = Size(r * 1.36f, r * 1.36f),
-            style = Stroke(width = r * 0.11f, cap = StrokeCap.Round),
+            startAngle = 20f, sweepAngle = 125f, useCenter = false,
+            topLeft = Offset(w * 0.20f, h * 0.48f),
+            size = Size(w * 0.60f, h * 0.60f),
+            style = Stroke(width = w * 0.075f, cap = StrokeCap.Round),
         )
-        val tip = Offset(center.x + r * 0.62f, center.y + r * 0.24f)
-        drawLine(Amber, tip, Offset(tip.x - r * 0.26f, tip.y + r * 0.02f),
-            strokeWidth = r * 0.11f, cap = StrokeCap.Round)
-        drawLine(Amber, tip, Offset(tip.x - r * 0.05f, tip.y - r * 0.24f),
-            strokeWidth = r * 0.11f, cap = StrokeCap.Round)
+        val tip = Offset(w * 0.79f, h * 0.72f)
+        drawLine(Amber, tip, Offset(tip.x - w * 0.17f, tip.y + h * 0.015f),
+            strokeWidth = w * 0.075f, cap = StrokeCap.Round)
+        drawLine(Amber, tip, Offset(tip.x - w * 0.03f, tip.y - h * 0.16f),
+            strokeWidth = w * 0.075f, cap = StrokeCap.Round)
         if (scanning) {
             drawArc(
                 color = Cyan,
                 startAngle = angle, sweepAngle = 70f, useCenter = false,
-                topLeft = Offset(center.x - r, center.y - r),
-                size = Size(r * 2, r * 2),
-                style = Stroke(width = r * 0.09f, cap = StrokeCap.Round),
+                topLeft = Offset(w * 0.04f, h * 0.04f),
+                size = Size(w * 0.92f, h * 0.92f),
+                style = Stroke(width = w * 0.05f, cap = StrokeCap.Round),
             )
         }
     }
+}
+
+/**
+ * IP address on its own full-width line, always LTR. IPv4 fits one
+ * line; long IPv6 is split cleanly at a colon group into two lines —
+ * never wrapped mid-number the way the old cramped row did.
+ */
+@Composable
+private fun IpText(ip: String, modifier: Modifier = Modifier, fontSize: Int = 16) {
+    val display = remember(ip) {
+        if (ip.contains(':') && ip.length > 24) {
+            val groups = ip.split(':')
+            val half = groups.size / 2
+            groups.take(half).joinToString(":") + ":
+" +
+                groups.drop(half).joinToString(":")
+        } else ip
+    }
+    Text(
+        display,
+        style = TextStyle(
+            fontFamily = FontFamily.Monospace,
+            fontSize = fontSize.sp,
+            lineHeight = (fontSize + 7).sp,
+            textDirection = TextDirection.Ltr,
+        ),
+        fontWeight = FontWeight.Bold,
+        modifier = modifier,
+        maxLines = 2, softWrap = false, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -591,18 +627,6 @@ private fun ScanTab(
                         )
                     }
                 }
-                Row(Modifier.fillMaxWidth()) {
-                    StatBox(s.found, state.results.size.toString(), Modifier.weight(1f))
-                    StatBox(s.openPorts, state.sweepOpen.toString(), Modifier.weight(1f))
-                    StatBox(
-                        s.checked,
-                        state.sweepDone.toString(),
-                        Modifier.weight(1f),
-                    )
-                    StatBox(
-                        s.rejected, state.rejectedTotal.toString(), Modifier.weight(1f)
-                    )
-                }
                 if (state.vpnActive) {
                     Text(
                         s.vpnWarning, style = MaterialTheme.typography.bodySmall,
@@ -650,8 +674,9 @@ private fun ScanTab(
                     )
                     Row(Modifier.fillMaxWidth()) {
                         StatBox(
-                            s.checked, state.sweepDone.toString(),
-                            Modifier.weight(1f),
+                            s.checked,
+                            "${state.sweepDone}/${state.total}",
+                            Modifier.weight(1.4f),
                         )
                         StatBox(s.openPorts, state.sweepOpen.toString(), Modifier.weight(1f))
                         StatBox(s.found, state.results.size.toString(), Modifier.weight(1f))
@@ -660,52 +685,61 @@ private fun ScanTab(
                             if (state.scanning) state.scanRatePerSec.toString() else "—",
                             Modifier.weight(1f),
                         )
-                        StatBox(
-                            s.eta,
-                            state.etaSeconds?.let { "$it ${s.seconds}" } ?: "—",
-                            Modifier.weight(1f),
-                        )
                     }
-                    if (state.phase == ScanPhase.VERIFY || state.verifyTotal > 0) {
-                        Text(
-                            "${s.phaseVerify}: ${state.verifyDone}/${state.verifyTotal}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        listOfNotNull(
+                            state.etaSeconds?.takeIf { state.scanning }
+                                ?.let { "${s.eta} $it ${s.seconds}" },
+                            state.retrying.takeIf { it > 0 }
+                                ?.let { "${s.retrying} $it" },
+                            if (state.verifyTotal > 0) {
+                                "${s.phaseVerify}: ${state.verifyDone}/${state.verifyTotal}"
+                            } else null,
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     if (state.results.isNotEmpty()) {
                         Text(s.lastFound, style = MaterialTheme.typography.titleSmall)
                         state.results.take(5).forEach { result ->
-                            Row(
+                            Column(
                                 Modifier.fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(
+                                        MaterialTheme.colorScheme.onSurface
+                                            .copy(alpha = 0.045f)
+                                    )
                                     .clickable { onCopy(result.ip) }
-                                    .padding(vertical = 6.dp, horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                QualityBadge(result.quality(), s)
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    result.ip, style = ltr(result.ip),
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(
-                                    "${result.cfPop ?: ""} · ${result.totalMs ?: "-"} ms",
-                                    style = TextStyle(
-                                        fontSize = 13.sp, lineHeight = 20.sp,
-                                        textDirection = TextDirection.Ltr,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1, softWrap = false,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    Icons.Filled.ContentCopy, contentDescription = s.copy,
-                                    Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    QualityBadge(result.quality(), s)
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        "${result.pingMs ?: result.tcpMs ?: "-"} ms",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Cyan, fontWeight = FontWeight.Bold,
+                                    )
+                                    Spacer(Modifier.weight(1f))
+                                    Text(
+                                        result.cfPop ?: "",
+                                        style = TextStyle(
+                                            fontSize = 13.sp, lineHeight = 20.sp,
+                                            textDirection = TextDirection.Ltr,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, softWrap = false,
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(
+                                        Icons.Filled.ContentCopy,
+                                        contentDescription = s.copy,
+                                        Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IpText(result.ip, Modifier.fillMaxWidth(), 15)
                             }
                         }
                         Text(
@@ -743,19 +777,6 @@ private fun ScanTab(
                         }
                     }
                 }
-                Text(s.scanPort, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(
-                        s.port443Hint, state.settings.scanPort == 443,
-                        { vm.updateSettings { it.copy(scanPort = 443) } },
-                        Modifier.weight(1f),
-                    )
-                    Pill(
-                        s.port80Hint, state.settings.scanPort == 80,
-                        { vm.updateSettings { it.copy(scanPort = 80) } },
-                        Modifier.weight(1f),
-                    )
-                }
                 Text(s.ipFamily, style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("IPv4", state.settings.ipFamily == "v4",
@@ -778,6 +799,72 @@ private fun ScanTab(
                 }
             }
         }
+
+        // Main action
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (!state.scanning) {
+                Box(
+                    Modifier.weight(1f).height(58.dp)
+                        .shadow(14.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.horizontalGradient(listOf(VioletDeep, Violet, Cyan))
+                        )
+                        .clickable {
+                            if (Build.VERSION.SDK_INT >= 33) {
+                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            vm.startScan()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            s.start, color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
+                }
+            } else {
+                if (state.paused) {
+                    Button(
+                        onClick = { vm.resumeScan() },
+                        modifier = Modifier.weight(1f).height(58.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep),
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text(s.resume)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { vm.pauseScan() },
+                        modifier = Modifier.weight(1f).height(58.dp),
+                        shape = RoundedCornerShape(18.dp),
+                    ) {
+                        Icon(Icons.Filled.Pause, contentDescription = null)
+                        Spacer(Modifier.width(6.dp)); Text(s.pause)
+                    }
+                }
+                Button(
+                    onClick = { vm.stopScan() },
+                    modifier = Modifier.weight(1f).height(58.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error
+                    ),
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = null)
+                    Spacer(Modifier.width(6.dp)); Text(s.stop)
+                }
+            }
+        }
+        Text(
+            s.candidateNote, style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
         // Config on the first page
         GlassCard(dark, Modifier.fillMaxWidth()) {
@@ -935,71 +1022,6 @@ private fun ScanTab(
             Text(it, color = MaterialTheme.colorScheme.error)
         }
 
-        // Main action
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!state.scanning) {
-                Box(
-                    Modifier.weight(1f).height(58.dp)
-                        .shadow(14.dp, RoundedCornerShape(18.dp))
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.horizontalGradient(listOf(VioletDeep, Violet, Cyan))
-                        )
-                        .clickable {
-                            if (Build.VERSION.SDK_INT >= 33) {
-                                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
-                            vm.startScan()
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            s.start, color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-            } else {
-                if (state.paused) {
-                    Button(
-                        onClick = { vm.resumeScan() },
-                        modifier = Modifier.weight(1f).height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(6.dp)); Text(s.resume)
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = { vm.pauseScan() },
-                        modifier = Modifier.weight(1f).height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
-                    ) {
-                        Icon(Icons.Filled.Pause, contentDescription = null)
-                        Spacer(Modifier.width(6.dp)); Text(s.pause)
-                    }
-                }
-                Button(
-                    onClick = { vm.stopScan() },
-                    modifier = Modifier.weight(1f).height(58.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error
-                    ),
-                ) {
-                    Icon(Icons.Filled.Stop, contentDescription = null)
-                    Spacer(Modifier.width(6.dp)); Text(s.stop)
-                }
-            }
-        }
-        Text(
-            s.candidateNote, style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         Spacer(Modifier.height(8.dp))
     }
 }
@@ -1100,6 +1122,8 @@ private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bool
                 { vm.setRangeGroup({ !it.ipv6 }, true) },
                 Modifier.weight(1f),
             )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Pill(
                 s.selectV6, false,
                 { vm.setRangeGroup({ it.ipv6 }, true) },
@@ -1227,7 +1251,7 @@ private fun ResultsTab(
     val shown = remember(state.results, qualityFilter, sortByLatency) {
         val filtered = if (qualityFilter == null) state.results
         else state.results.filter { it.quality() == qualityFilter }
-        if (sortByLatency) filtered.sortedBy { it.totalMs ?: Long.MAX_VALUE }
+        if (sortByLatency) filtered.sortedBy { it.pingMs ?: it.tcpMs ?: Long.MAX_VALUE }
         else filtered.sortedByDescending { it.score }
     }
     val stage2Sorted = remember(state.stage2Results) {
@@ -1399,6 +1423,17 @@ private fun ResultsTab(
                             color = Violet,
                         )
                     }
+                    Text(s.stage2Limit, style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 20, 50, 10_000).forEach { limit ->
+                            Pill(
+                                if (limit >= 10_000) s.filterAll else limit.toString(),
+                                state.stage2Limit == limit,
+                                { vm.setStage2Limit(limit) },
+                                Modifier.weight(1f),
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { vm.startStage2() },
@@ -1543,39 +1578,41 @@ private fun ResultCard(
                 QualityBadge(result.quality(), s)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    result.ip,
-                    style = TextStyle(
-                        fontFamily = FontFamily.Monospace, fontSize = 16.sp,
-                        lineHeight = 22.sp, textDirection = TextDirection.Ltr,
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCopyIp)
-                        .padding(vertical = 2.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    "${result.totalMs ?: "-"} ms",
+                    "${s.ping} ${result.pingMs ?: result.tcpMs ?: "-"} ms",
                     style = MaterialTheme.typography.titleMedium,
                     color = Cyan, fontWeight = FontWeight.Bold,
                 )
-                IconButton(onClick = onCopyIp) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = s.copy)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${s.score} ${result.score}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                IconButton(onClick = onCopyIp, Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = s.copy,
+                        Modifier.size(20.dp))
                 }
-                IconButton(onClick = onShareIp) {
-                    Icon(Icons.Filled.Share, contentDescription = s.share)
+                IconButton(onClick = onShareIp, Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.Share, contentDescription = s.share,
+                        Modifier.size(20.dp))
                 }
             }
+            IpText(
+                result.ip,
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCopyIp).padding(vertical = 2.dp),
+            )
             Text(
                 listOfNotNull(
                     result.cfPop,
                     if (result.region == "GLOBAL") s.globalRanges else result.region,
                     result.cidr,
                     "HTTP ${result.httpStatus ?: "-"}",
-                    "${s.score} ${result.score}",
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
+                style = TextStyle(
+                    fontSize = 13.sp, lineHeight = 20.sp,
+                    textDirection = TextDirection.Ltr,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
@@ -1584,7 +1621,10 @@ private fun ResultCard(
                     "TLS ${result.tlsMs?.let { "${it}ms" } ?: "-"} · " +
                     "TTFB ${result.ttfbMs?.let { "${it}ms" } ?: "-"} · " +
                     listOfNotNull(result.alpn, result.tlsVersion).joinToString(" "),
-                style = MaterialTheme.typography.bodySmall,
+                style = TextStyle(
+                    fontSize = 13.sp, lineHeight = 20.sp,
+                    textDirection = TextDirection.Ltr,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1617,27 +1657,21 @@ private fun Stage2Card(
                         color = statusColor, fontWeight = FontWeight.Bold,
                     )
                 }
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    result.ip,
-                    style = TextStyle(
-                        fontFamily = FontFamily.Monospace, fontSize = 16.sp,
-                        lineHeight = 22.sp, textDirection = TextDirection.Ltr,
-                    ),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onCopyIp)
-                        .padding(vertical = 2.dp),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(onClick = onCopyIp) {
-                    Icon(Icons.Filled.ContentCopy, contentDescription = s.copy)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onCopyIp, Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.ContentCopy, contentDescription = s.copy,
+                        Modifier.size(20.dp))
                 }
-                IconButton(onClick = onShareConfig) {
-                    Icon(Icons.Filled.Share, contentDescription = s.share)
+                IconButton(onClick = onShareConfig, Modifier.size(38.dp)) {
+                    Icon(Icons.Filled.Share, contentDescription = s.share,
+                        Modifier.size(20.dp))
                 }
             }
+            IpText(
+                result.ip,
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onCopyIp).padding(vertical = 2.dp),
+            )
             Text(
                 "${s.success} ${result.stats.successes}/${result.stats.attempts} · " +
                     "${s.latency} ${result.stats.medianMs?.let { "${it}ms" } ?: "-"} · " +
@@ -1645,6 +1679,25 @@ private fun Stage2Card(
                     "${s.loss} ${result.stats.lossPercent}%",
                 style = MaterialTheme.typography.bodySmall,
             )
+            if (result.samplesMs.isNotEmpty()) {
+                Text(
+                    "${s.samples}: " +
+                        result.samplesMs.joinToString(" · ") { "${it}ms" },
+                    style = TextStyle(
+                        fontSize = 13.sp, lineHeight = 20.sp,
+                        textDirection = TextDirection.Ltr,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (result.bytesIn > 0 || result.bytesOut > 0) {
+                Text(
+                    "${s.transferred}: ↓ ${formatBytes(result.bytesIn)} · " +
+                        "↑ ${formatBytes(result.bytesOut)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (result.downloadMbps != null || result.uploadMbps != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1732,6 +1785,12 @@ private fun Stage2Card(
     }
 }
 
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1_048_576 -> "%.1f MB".format(bytes / 1_048_576.0)
+    bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
+
 private fun formatMbps(value: Double?): String =
     if (value == null) "-" else "%.2f Mbps".format(value)
 
@@ -1749,7 +1808,7 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
             Column {
                 Text(s.settings, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    s.appName + " 1.1.0", style = MaterialTheme.typography.bodySmall,
+                    s.appName + " 1.2.0", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1903,6 +1962,7 @@ private object PreviewActions : ScannerActions {
     override fun resumeScan() {}
     override fun stopScan() {}
     override fun setConfigText(text: String) {}
+    override fun setStage2Limit(limit: Int) {}
     override fun startStage2() {}
     override fun stopStage2() {}
     override fun speedTest(ip: String) {}

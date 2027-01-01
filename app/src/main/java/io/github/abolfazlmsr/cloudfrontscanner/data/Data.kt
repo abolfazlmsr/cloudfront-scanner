@@ -43,8 +43,6 @@ data class AppSettings(
     val probeDomain: String = DEFAULT_DOMAIN,
     val probePath: String = DEFAULT_PATH,
     val seed: Long = 42L,
-    /** CloudFront viewer port: 443 (TLS) or 80 (plain diagnostic). */
-    val scanPort: Int = 443,
     /** 0 = use the mode budget; otherwise the user's scan count. */
     val scanCount: Int = 0,
     /** v4 | v6 | both — which families the range selection feeds. */
@@ -72,7 +70,6 @@ class SettingsStore(private val context: Context) {
         val rangesEtag = stringPreferencesKey("ranges_etag")
         val rangesFetchedAt = longPreferencesKey("ranges_fetched_at")
         val checkpoint = stringPreferencesKey("checkpoint")
-        val scanPort = longPreferencesKey("scan_port")
         val scanCount = longPreferencesKey("scan_count")
         val ipFamily = stringPreferencesKey("ip_family")
         val stage2Concurrency = longPreferencesKey("stage2_concurrency")
@@ -89,7 +86,6 @@ class SettingsStore(private val context: Context) {
             probeDomain = prefs[Keys.domain] ?: AppSettings.DEFAULT_DOMAIN,
             probePath = prefs[Keys.path] ?: AppSettings.DEFAULT_PATH,
             seed = prefs[Keys.seed] ?: 42L,
-            scanPort = (prefs[Keys.scanPort] ?: 443L).toInt().let { if (it == 80) 80 else 443 },
             scanCount = (prefs[Keys.scanCount] ?: 0L).toInt().coerceIn(0, 50_000),
             ipFamily = prefs[Keys.ipFamily]?.takeIf { it in setOf("v4", "v6", "both") } ?: "v4",
             stage2Concurrency = (prefs[Keys.stage2Concurrency] ?: 4L).toInt().coerceIn(1, 16),
@@ -109,7 +105,6 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.domain] = next.probeDomain
             prefs[Keys.path] = next.probePath
             prefs[Keys.seed] = next.seed
-            prefs[Keys.scanPort] = next.scanPort.toLong()
             prefs[Keys.scanCount] = next.scanCount.toLong()
             prefs[Keys.ipFamily] = next.ipFamily
             prefs[Keys.stage2Concurrency] = next.stage2Concurrency.toLong()
@@ -185,7 +180,7 @@ class RangesRepository(
             .build()
         val request = Request.Builder()
             .url(RangesParser.SOURCE_URL)
-            .header("User-Agent", "CloudFrontScanner/1.0")
+            .header("User-Agent", "CloudFrontScanner/1.2")
             .apply { current.etag?.let { header("If-None-Match", it) } }
             .build()
         try {
@@ -267,13 +262,18 @@ data class ResultEntity(
     val attempts: Int,
     val checkedAt: Long,
     val port: Int = 443,
+    val pingMs: Long? = null,
 ) {
     fun toProbe(): ProbeResult = ProbeResult(
-        ip, cidr, region, ipv6, tcpMs, tlsMs, ttfbMs, totalMs, httpStatus,
-        cfPop, cfId, via, server, xCache, alpn, tlsVersion,
-        runCatching { Grade.valueOf(grade) }.getOrDefault(Grade.REJECTED),
-        runCatching { RejectReason.valueOf(reason) }.getOrDefault(RejectReason.UNKNOWN),
-        score, attempts, checkedAt, port,
+        ip = ip, cidr = cidr, region = region, ipv6 = ipv6,
+        tcpMs = tcpMs, tlsMs = tlsMs, ttfbMs = ttfbMs, totalMs = totalMs,
+        httpStatus = httpStatus, cfPop = cfPop, cfId = cfId, via = via,
+        server = server, xCache = xCache, alpn = alpn, tlsVersion = tlsVersion,
+        grade = runCatching { Grade.valueOf(grade) }.getOrDefault(Grade.REJECTED),
+        reason = runCatching { RejectReason.valueOf(reason) }
+            .getOrDefault(RejectReason.UNKNOWN),
+        score = score, attempts = attempts, checkedAtMillis = checkedAt,
+        port = port, pingMs = pingMs,
     )
 
     companion object {
@@ -284,7 +284,7 @@ data class ResultEntity(
             cfId = r.cfId, via = r.via, server = r.server, xCache = r.xCache,
             alpn = r.alpn, tlsVersion = r.tlsVersion, grade = r.grade.name,
             reason = r.reason.name, score = r.score, attempts = r.attempts,
-            checkedAt = r.checkedAtMillis,
+            checkedAt = r.checkedAtMillis, pingMs = r.pingMs,
         )
     }
 }
@@ -311,7 +311,7 @@ interface ScanDao {
     suspend fun deleteSession(sessionId: Long)
 }
 
-@Database(entities = [SessionEntity::class, ResultEntity::class], version = 3, exportSchema = false)
+@Database(entities = [SessionEntity::class, ResultEntity::class], version = 4, exportSchema = false)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -320,7 +320,8 @@ abstract class ScanDatabase : RoomDatabase() {
         fun get(context: Context): ScanDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, ScanDatabase::class.java, "scans.db"
-            ).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .build().also { instance = it }
         }
     }
 }
@@ -337,5 +338,11 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS index_results_sessionId ON results (sessionId)"
         )
+    }
+}
+
+private val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE results ADD COLUMN pingMs INTEGER")
     }
 }

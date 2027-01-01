@@ -56,6 +56,10 @@ data class ProbeResult(
     val attempts: Int = 1,
     val checkedAtMillis: Long = 0L,
     val port: Int = 443,
+    /** Honest ping: median of repeated bare TCP connects at low
+     *  concurrency, measured after verification. This is the number
+     *  shown to the user; totalMs (TCP+TLS+TTFB under load) is not. */
+    val pingMs: Long? = null,
 ) {
     /** A stage-2 candidate is not a "clean" IP; only stage 2 can prove that. */
     val isCandidate: Boolean get() = grade != Grade.REJECTED
@@ -73,7 +77,9 @@ enum class ScanMode(
     val totalBudget: Int,
     /** Parallel TCP connects in the sweep phase. */
     val tcpConcurrency: Int,
-    /** Parallel full TLS+HTTP verifications. */
+    /** Parallel full TLS+HTTP verifications. Kept low on purpose:
+     *  dozens of parallel TLS handshakes on a phone radio inflate every
+     *  measured latency and make all results look equally bad. */
     val verifyConcurrency: Int,
     val perRangeCap: Int,
     val tcpTimeoutMs: Long,
@@ -82,11 +88,15 @@ enum class ScanMode(
     val overallTimeoutMs: Long,
     /** Extra sweep passes over TCP timeouts (false-negative guard). */
     val tcpRetries: Int,
+    /** Targets processed per chunk: sweep -> verify -> ping, then the
+     *  next chunk. Progress is one monotonic counter over the fixed
+     *  total; results stream in from the first chunk. */
+    val chunkSize: Int,
 ) {
-    CALM(500, 96, 12, 4, 2_500, 3_500, 4_000, 9_000, 1),
-    MEDIUM(2_000, 256, 24, 8, 1_400, 3_000, 3_500, 8_000, 1),
-    FAST(6_000, 512, 40, 16, 900, 2_500, 3_000, 6_500, 0),
-    DEEP(20_000, 384, 32, 64, 2_000, 4_000, 5_000, 12_000, 2),
+    CALM(500, 64, 6, 4, 2_500, 3_500, 4_000, 9_000, 1, 125),
+    MEDIUM(2_000, 128, 8, 8, 1_400, 3_000, 3_500, 8_000, 1, 250),
+    FAST(6_000, 256, 12, 16, 900, 2_500, 3_000, 6_500, 0, 500),
+    DEEP(20_000, 192, 10, 64, 2_000, 4_000, 5_000, 12_000, 2, 500),
 }
 
 data class Stage2Stats(
@@ -112,6 +122,11 @@ data class Stage2Result(
     /** Real upload throughput through the tunnel, Mbit/s. */
     val uploadMbps: Double? = null,
     val speedError: String? = null,
+    /** Real bytes that travelled through the tunnel during the test. */
+    val bytesIn: Long = 0,
+    val bytesOut: Long = 0,
+    /** Every successful round-trip, so the user sees real samples. */
+    val samplesMs: List<Long> = emptyList(),
 ) {
     /** Only a real tunnel round-trip counts as proven. */
     val proven: Boolean get() = tunnelOk && stats.successes > 0
@@ -122,8 +137,8 @@ enum class Quality { EXCELLENT, GOOD, USABLE, WEAK, REJECTED }
 
 fun ProbeResult.quality(): Quality = when {
     grade == Grade.REJECTED -> Quality.REJECTED
-    grade == Grade.A && score >= 85 -> Quality.EXCELLENT
-    grade == Grade.A || (grade == Grade.B && score >= 70) -> Quality.GOOD
-    grade == Grade.B || score >= 45 -> Quality.USABLE
+    grade == Grade.A && score >= 88 -> Quality.EXCELLENT
+    score >= 72 -> Quality.GOOD
+    score >= 50 -> Quality.USABLE
     else -> Quality.WEAK
 }

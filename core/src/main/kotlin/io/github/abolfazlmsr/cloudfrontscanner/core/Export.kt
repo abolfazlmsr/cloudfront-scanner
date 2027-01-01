@@ -5,12 +5,13 @@ object Export {
         results.joinToString("\n") { it.ip } + if (results.isEmpty()) "" else "\n"
 
     fun csv(results: List<ProbeResult>): String {
-        val header = "ip,cidr,region,ipv6,grade,score,tcp_ms,tls_ms,ttfb_ms,total_ms," +
+        val header = "ip,cidr,region,ipv6,grade,score,ping_ms,tcp_ms,tls_ms,ttfb_ms,total_ms," +
             "http_status,cf_pop,cf_id,via,server,x_cache,alpn,tls_version,reason"
         val rows = results.map { r ->
             listOf(
                 r.ip, r.cidr, r.region, r.ipv6.toString(), r.grade.name, r.score.toString(),
-                r.tcpMs?.toString() ?: "", r.tlsMs?.toString() ?: "",
+                r.pingMs?.toString() ?: "", r.tcpMs?.toString() ?: "",
+                r.tlsMs?.toString() ?: "",
                 r.ttfbMs?.toString() ?: "", r.totalMs?.toString() ?: "",
                 r.httpStatus?.toString() ?: "", r.cfPop ?: "", r.cfId ?: "",
                 r.via ?: "", r.server ?: "", r.xCache ?: "", r.alpn ?: "",
@@ -35,6 +36,7 @@ object Export {
             sb.append("\"ipv6\":${r.ipv6},")
             sb.append("\"grade\":${jsonString(r.grade.name)},")
             sb.append("\"score\":${r.score},")
+            sb.append("\"pingMs\":${r.pingMs ?: "null"},")
             sb.append("\"tcpMs\":${r.tcpMs ?: "null"},")
             sb.append("\"tlsMs\":${r.tlsMs ?: "null"},")
             sb.append("\"ttfbMs\":${r.ttfbMs ?: "null"},")
