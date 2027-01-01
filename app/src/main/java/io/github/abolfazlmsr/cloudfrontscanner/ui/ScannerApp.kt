@@ -644,7 +644,7 @@ private fun ScanTab(
                     LogoMark(48, scanning = state.scanning)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(s.appName, style = MaterialTheme.typography.headlineSmall)
+                        Text(s.appName, style = MaterialTheme.typography.titleLarge, maxLines = 1, softWrap = false)
                         Text(
                             s.appTagline, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1150,7 +1150,7 @@ private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bool
                     onClick = { groupMenu = true },
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text(s.selectGlobalV4.substringBefore(" "))
+                    Text(if (state.settings.language == "fa") "انتخاب گروهی" else "Select group")
                     Spacer(Modifier.width(4.dp))
                     Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
                 }
