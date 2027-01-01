@@ -29,24 +29,54 @@ jobs:
       - name: Unit tests (core + app)
         run: gradle :core:test :app:testDebugUnitTest --stacktrace
 
-      - name: Lint
-        run: gradle :app:lintDebug
+      - name: Lint release
+        run: gradle :app:lintRelease
 
-      - name: Assemble debug APK (arm64-v8a)
-        run: gradle :app:assembleDebug
+      # Distributable builds are always the non-debuggable, minified
+      # release variant. A debug APK is signed with an ephemeral CI debug
+      # key, which Play Protect treats as an unknown developer and can
+      # block at install time. When the ANDROID_KEYSTORE_* secrets are
+      # configured the release APK is signed with the stable release key;
+      # otherwise it is produced unsigned and must be signed with that key
+      # before distribution.
+      - name: Decode release keystore (when configured)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Assemble release APK (arm64-v8a, non-debuggable)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: gradle :app:assembleRelease
+
+      - name: Verify APK is not debuggable
+        run: |
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          echo "APK=$APK"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -1)
+          "$AAPT" dump badging "$APK" | tee badging.txt
+          if grep -q "application-debuggable" badging.txt; then
+            echo "Release APK must not be debuggable" >&2
+            exit 1
+          fi
 
       - name: Checksum
         run: |
-          APK=$(find app/build/outputs/apk/debug -name '*.apk' | head -1)
-          echo "APK=$APK"
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           sha256sum "$APK" | tee apk-sha256.txt
           ls -lh "$APK"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cloudfront-scanner-debug-arm64
+          name: cloudfront-scanner-release-arm64
           path: |
-            app/build/outputs/apk/debug/*.apk
+            app/build/outputs/apk/release/*.apk
             apk-sha256.txt
           if-no-files-found: error
