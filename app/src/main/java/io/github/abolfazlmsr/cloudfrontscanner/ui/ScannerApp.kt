@@ -7,7 +7,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -93,7 +98,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Typography
@@ -214,7 +221,11 @@ fun ScannerApp(viewModel: ScannerViewModel = viewModel()) {
                 if (state.settings.language == "fa") LayoutDirection.Rtl
                 else LayoutDirection.Ltr
         ) {
-            MainScaffold(state, strings, viewModel, dark)
+            CompositionLocalProvider(
+                LocalContentColor provides MaterialTheme.colorScheme.onBackground
+            ) {
+                MainScaffold(state, strings, viewModel, dark)
+            }
         }
     }
 }
@@ -859,6 +870,10 @@ private fun ScanTab(
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Switch(
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = VioletDeep,
+                                ),
                                 checked = state.useManual,
                                 onCheckedChange = { vm.setUseManual(it) },
                             )
@@ -1787,6 +1802,10 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.autoUpdate, Modifier.weight(1f))
                     Switch(
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = VioletDeep,
+                        ),
                         checked = state.settings.autoUpdateRanges,
                         onCheckedChange = { v ->
                             vm.updateSettings { it.copy(autoUpdateRanges = v) }
@@ -1797,6 +1816,10 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.witnessToggle, Modifier.weight(1f))
                     Switch(
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = VioletDeep,
+                        ),
                         checked = state.settings.witnessEnabled,
                         onCheckedChange = { v ->
                             vm.updateSettings { it.copy(witnessEnabled = v) }
@@ -1823,6 +1846,19 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
     }
 }
 
+
+private object PreviewRegistryOwner : ActivityResultRegistryOwner {
+    override val activityResultRegistry: ActivityResultRegistry =
+        object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+            }
+        }
+}
 
 private object PreviewActions : ScannerActions {
     override fun updateSettings(transform: (AppSettings) -> AppSettings) {}
@@ -1871,7 +1907,12 @@ internal fun ScannerPreview(state: UiState, dark: Boolean, tab: Int) {
                 if (state.settings.language == "fa") LayoutDirection.Rtl
                 else LayoutDirection.Ltr
         ) {
-            MainScaffold(state, strings, PreviewActions, dark, initialTab = tab)
+            CompositionLocalProvider(
+                LocalContentColor provides MaterialTheme.colorScheme.onBackground,
+                LocalActivityResultRegistryOwner provides PreviewRegistryOwner,
+            ) {
+                MainScaffold(state, strings, PreviewActions, dark, initialTab = tab)
+            }
         }
     }
 }
