@@ -581,7 +581,8 @@ private fun StatBox(label: String, value: String, modifier: Modifier = Modifier)
         Text(
             value,
             style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 24.sp, lineHeight = 30.sp, fontFamily = FontFamily.SansSerif,
+                fontSize = if (value.length > 7) 19.sp else 24.sp,
+                lineHeight = 30.sp, fontFamily = FontFamily.SansSerif,
             ),
             fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         )
