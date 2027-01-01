@@ -596,7 +596,7 @@ private fun ScanTab(
                     StatBox(s.openPorts, state.sweepOpen.toString(), Modifier.weight(1f))
                     StatBox(
                         s.checked,
-                        "${state.sweepDone}/${state.total}",
+                        state.sweepDone.toString(),
                         Modifier.weight(1f),
                     )
                     StatBox(
@@ -650,7 +650,7 @@ private fun ScanTab(
                     )
                     Row(Modifier.fillMaxWidth()) {
                         StatBox(
-                            s.checked, "${state.sweepDone}/${state.total}",
+                            s.checked, state.sweepDone.toString(),
                             Modifier.weight(1f),
                         )
                         StatBox(s.openPorts, state.sweepOpen.toString(), Modifier.weight(1f))
@@ -690,6 +690,7 @@ private fun ScanTab(
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.weight(1f),
                                 )
+                                Spacer(Modifier.width(12.dp))
                                 Text(
                                     "${result.cfPop ?: ""} · ${result.totalMs ?: "-"} ms",
                                     style = TextStyle(
