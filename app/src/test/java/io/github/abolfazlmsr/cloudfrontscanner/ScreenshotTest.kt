@@ -1,8 +1,10 @@
 package io.github.abolfazlmsr.cloudfrontscanner
 
+import android.app.Application
 import app.cash.paparazzi.DeviceConfig
 import app.cash.paparazzi.Paparazzi
 import io.github.abolfazlmsr.cloudfrontscanner.ui.ScannerApp
+import io.github.abolfazlmsr.cloudfrontscanner.ui.ScannerViewModel
 import org.junit.Rule
 import org.junit.Test
 
@@ -15,8 +17,10 @@ class ScreenshotTest {
 
     @Test
     fun homeFaDark() {
+        val app = paparazzi.context.applicationContext as Application
+        val vm = ScannerViewModel(app)
         paparazzi.snapshot(name = "home-fa-dark") {
-            ScannerApp()
+            ScannerApp(viewModel = vm)
         }
     }
 }
