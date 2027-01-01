@@ -490,7 +490,13 @@ private fun Pill(
     ) {
         Text(
             label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                // Vazirmatn digit advances clip in some renderers; pure
+                // numeric labels use the platform sans for exact width.
+                fontFamily = if (label.all { it.isDigit() || it == '/' || it == '.' }) {
+                    FontFamily.SansSerif
+                } else AppFont,
+            ),
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, softWrap = false,
         )
@@ -502,7 +508,9 @@ private fun StatBox(label: String, value: String, modifier: Modifier = Modifier)
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
             value,
-            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontSize = 19.sp, fontFamily = FontFamily.SansSerif,
+            ),
             fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         )
         Text(
