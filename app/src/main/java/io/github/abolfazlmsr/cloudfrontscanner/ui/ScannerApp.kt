@@ -421,8 +421,7 @@ private fun IpText(ip: String, modifier: Modifier = Modifier, fontSize: Int = 16
         if (ip.contains(':') && ip.length > 24) {
             val groups = ip.split(':')
             val half = groups.size / 2
-            groups.take(half).joinToString(":") + ":
-" +
+            groups.take(half).joinToString(":") + ":\n" +
                 groups.drop(half).joinToString(":")
         } else ip
     }
