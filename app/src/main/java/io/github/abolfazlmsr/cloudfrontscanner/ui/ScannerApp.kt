@@ -59,9 +59,11 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode
@@ -82,6 +84,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -155,8 +159,8 @@ import kotlinx.coroutines.launch
 // Amazon / CloudFront identity: deep Amazon navy, CloudFront violet,
 // cyan edge glow and the Amazon smile amber as a sparing accent.
 // Deliberately no Cloudflare orange cloud anywhere.
-private val Navy = Color(0xFF0B1220)
-private val Navy2 = Color(0xFF131E33)
+private val Navy = Color(0xFF0E1420)
+private val Navy2 = Color(0xFF161F30)
 private val Violet = Color(0xFF7B61FF)
 private val VioletDeep = Color(0xFF5B3DF5)
 private val Cyan = Color(0xFF22D3EE)
@@ -181,13 +185,13 @@ private fun appTypography(): Typography {
         displaySmall = style(base.displaySmall, 34, 42, FontWeight.Bold),
         headlineMedium = style(base.headlineMedium, 27, 36, FontWeight.Bold),
         headlineSmall = style(base.headlineSmall, 23, 32, FontWeight.Bold),
-        titleLarge = style(base.titleLarge, 20, 29, FontWeight.Bold),
-        titleMedium = style(base.titleMedium, 16, 24, FontWeight.Bold),
+        titleLarge = style(base.titleLarge, 22, 32, FontWeight.Bold),
+        titleMedium = style(base.titleMedium, 17, 26, FontWeight.Bold),
         titleSmall = style(base.titleSmall, 14, 21, FontWeight.Bold),
         bodyLarge = style(base.bodyLarge, 16, 26, FontWeight.Normal),
-        bodyMedium = style(base.bodyMedium, 15, 24, FontWeight.Normal),
-        bodySmall = style(base.bodySmall, 13, 20, FontWeight.Normal),
-        labelLarge = style(base.labelLarge, 14, 20, FontWeight.Medium),
+        bodyMedium = style(base.bodyMedium, 16, 26, FontWeight.Normal),
+        bodySmall = style(base.bodySmall, 14, 22, FontWeight.Normal),
+        labelLarge = style(base.labelLarge, 15, 21, FontWeight.Medium),
         labelMedium = style(base.labelMedium, 12, 17, FontWeight.Medium),
         labelSmall = style(base.labelSmall, 11, 15, FontWeight.Medium),
     )
@@ -205,13 +209,13 @@ fun ScannerApp(viewModel: ScannerViewModel = viewModel()) {
     val colors = if (dark) darkColorScheme(
         primary = Violet, secondary = Cyan, tertiary = Amber,
         background = Navy, surface = Navy2,
-        surfaceVariant = Color(0xFF1B2942),
+        surfaceVariant = Color(0xFF1E2A3F),
         onBackground = Color(0xFFF2F5FA), onSurface = Color(0xFFF2F5FA),
         onSurfaceVariant = Color(0xFFA7B3C7),
     ) else lightColorScheme(
         primary = VioletDeep, secondary = Color(0xFF0891B2), tertiary = Color(0xFFD97A00),
-        background = Color(0xFFEEF2F8), surface = Color.White,
-        surfaceVariant = Color(0xFFE2E9F4),
+        background = Color(0xFFF5F7FA), surface = Color.White,
+        surfaceVariant = Color(0xFFEAEEF4),
         onBackground = Color(0xFF101A2C), onSurface = Color(0xFF101A2C),
         onSurfaceVariant = Color(0xFF51617A),
     )
@@ -252,8 +256,8 @@ private fun MainScaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
             NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                tonalElevation = 8.dp,
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 0.dp,
             ) {
                 val items = listOf(
                     Triple(Icons.Filled.Radar, s.scan, 0),
@@ -268,9 +272,9 @@ private fun MainScaffold(
                         icon = { Icon(icon, contentDescription = label) },
                         label = { Text(label) },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
+                            selectedIconColor = Violet,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = Violet,
+                            indicatorColor = Violet.copy(alpha = 0.16f),
                         ),
                     )
                 }
@@ -299,37 +303,9 @@ private fun MainScaffold(
 
 @Composable
 private fun AppBackground(dark: Boolean) {
-    val bg = MaterialTheme.colorScheme.background
-    Canvas(Modifier.fillMaxSize()) {
-        drawRect(
-            Brush.verticalGradient(
-                if (dark) listOf(Navy, Color(0xFF0E1830), Navy)
-                else listOf(Color(0xFFF4F7FC), Color(0xFFE8EEF8), Color(0xFFF4F7FC))
-            )
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Violet.copy(alpha = if (dark) 0.34f else 0.20f), Color.Transparent)
-            ),
-            radius = size.width * 0.75f,
-            center = Offset(size.width * 0.92f, -size.width * 0.18f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Cyan.copy(alpha = if (dark) 0.20f else 0.14f), Color.Transparent)
-            ),
-            radius = size.width * 0.65f,
-            center = Offset(-size.width * 0.15f, size.height * 0.42f),
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                listOf(Amber.copy(alpha = if (dark) 0.10f else 0.08f), Color.Transparent)
-            ),
-            radius = size.width * 0.55f,
-            center = Offset(size.width * 0.75f, size.height * 1.02f),
-        )
-        drawRect(bg.copy(alpha = 0f))
-    }
+    // Flat solid background. No decorative blobs or gradients behind
+    // content: hierarchy comes from spacing and type, not effects.
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
 }
 
 /**
@@ -443,36 +419,17 @@ private fun IpText(ip: String, modifier: Modifier = Modifier, fontSize: Int = 16
 private fun GlassCard(
     dark: Boolean,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    contentPadding: PaddingValues = PaddingValues(20.dp),
     content: @Composable () -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(16.dp)
     Box(
         modifier
-            .shadow(10.dp, shape, clip = false)
             .clip(shape)
-            .background(
-                Brush.linearGradient(
-                    if (dark) listOf(
-                        Color.White.copy(alpha = 0.085f),
-                        Color.White.copy(alpha = 0.035f),
-                    ) else listOf(
-                        Color.White.copy(alpha = 0.82f),
-                        Color.White.copy(alpha = 0.55f),
-                    )
-                )
-            )
+            .background(MaterialTheme.colorScheme.surface)
             .border(
-                BorderStroke(
-                    1.dp,
-                    Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = if (dark) 0.22f else 0.9f),
-                            Violet.copy(alpha = 0.28f),
-                            Cyan.copy(alpha = 0.18f),
-                        )
-                    )
-                ),
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
                 shape,
             )
             .padding(contentPadding)
@@ -499,47 +456,122 @@ private fun Pill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg by animateFloatAsState(
-        if (selected) 1f else 0f, spring(), label = "pill"
-    )
     Box(
         modifier
-            .clip(RoundedCornerShape(50))
+            .clip(RoundedCornerShape(12.dp))
             .background(
-                Brush.horizontalGradient(
-                    listOf(
-                        Violet.copy(alpha = 0.18f + 0.82f * bg),
-                        Cyan.copy(alpha = 0.12f + 0.55f * bg),
-                    )
-                )
-            )
-            .border(
-                1.dp,
-                if (selected) Color.Transparent
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
-                RoundedCornerShape(50),
+                if (selected) VioletDeep
+                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 9.dp),
+            .padding(horizontal = 8.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge.copy(
-                // Vazirmatn digit advances clip in some renderers; pure
-                // numeric labels use the platform sans for exact width.
-                fontFamily = if (label.all {
-                        it.isDigit() || it in "/. MBK"
-                    }) {
+                fontFamily = if (label.all { it.isDigit() || it in "/. MBK" }) {
                     FontFamily.SansSerif
                 } else AppFont,
-                textDirection = if (label.all {
-                        it.isDigit() || it in "/. MBK"
-                    }) TextDirection.Ltr else TextDirection.Content,
+                textDirection = if (label.all { it.isDigit() || it in "/. MBK" }) {
+                    TextDirection.Ltr
+                } else TextDirection.Content,
             ),
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, softWrap = false,
         )
+    }
+}
+
+/**
+ * Single-row segmented control: one tidy track with equal segments,
+ * replacing the old walls of separate pills.
+ */
+@Composable
+private fun <T> Segmented(
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Box(
+                Modifier.weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) VioletDeep else Color.Transparent)
+                    .clickable { onSelect(value) }
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = if (label.all { it.isDigit() || it in "/. MBK" }) {
+                            FontFamily.SansSerif
+                        } else AppFont,
+                        textDirection = if (label.all { it.isDigit() || it in "/. MBK" }) {
+                            TextDirection.Ltr
+                        } else TextDirection.Content,
+                    ),
+                    color = if (isSelected) Color.White
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1, softWrap = false,
+                )
+            }
+        }
+    }
+}
+
+/** Label + current value that opens a menu; for long option lists. */
+@Composable
+private fun <T> SelectorRow(
+    label: String,
+    options: List<Pair<T, String>>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        if (label.isNotEmpty()) {
+            Text(label, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        }
+        Box(if (label.isEmpty()) Modifier.fillMaxWidth() else Modifier) {
+            Row(
+                Modifier.then(if (label.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                    .clickable { expanded = true }
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    options.firstOrNull { it.first == selected }?.second ?: "",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                    modifier = if (label.isEmpty()) Modifier.weight(1f) else Modifier,
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(Icons.Filled.ArrowDropDown, contentDescription = label, Modifier.size(20.dp))
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                options.forEach { (value, text) ->
+                    DropdownMenuItem(
+                        text = { Text(text) },
+                        onClick = { onSelect(value); expanded = false },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -549,7 +581,7 @@ private fun StatBox(label: String, value: String, modifier: Modifier = Modifier)
         Text(
             value,
             style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = 19.sp, fontFamily = FontFamily.SansSerif,
+                fontSize = 24.sp, lineHeight = 30.sp, fontFamily = FontFamily.SansSerif,
             ),
             fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         )
@@ -602,14 +634,14 @@ private fun ScanTab(
     var advanced by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Hero
-        GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // Header (plain, no card: one clear hierarchy)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    LogoMark(52, scanning = state.scanning)
+                    LogoMark(48, scanning = state.scanning)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(s.appName, style = MaterialTheme.typography.headlineSmall)
@@ -714,7 +746,7 @@ private fun ScanTab(
                                             .copy(alpha = 0.045f)
                                     )
                                     .clickable { onCopy(result.ip) }
-                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -745,7 +777,7 @@ private fun ScanTab(
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                IpText(result.ip, Modifier.fillMaxWidth(), 15)
+                                IpText(result.ip, Modifier.fillMaxWidth(), 16)
                             }
                         }
                         Text(
@@ -761,40 +793,37 @@ private fun ScanTab(
         GlassCard(dark, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle(s.scan, s.modeHint)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(
+                Segmented(
+                    options = listOf(
                         ScanMode.CALM to s.modeCalm, ScanMode.MEDIUM to s.modeMedium,
                         ScanMode.FAST to s.modeFast, ScanMode.DEEP to s.modeDeep,
-                    ).forEach { (mode, label) ->
-                        Pill(label, state.mode == mode, { vm.setMode(mode) }, Modifier.weight(1f))
-                    }
-                }
-                Text(s.scanCount, style = MaterialTheme.typography.titleSmall)
-                listOf(listOf(0, 500, 1000), listOf(2000, 5000, 10000)).forEach { rowCounts ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        rowCounts.forEach { count ->
-                            Pill(
-                                if (count == 0) state.mode.totalBudget.toString()
-                                else count.toString(),
-                                state.settings.scanCount == count,
-                                { vm.updateSettings { it.copy(scanCount = count) } },
-                                Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
+                    ),
+                    selected = state.mode,
+                    onSelect = { vm.setMode(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SelectorRow(
+                    label = s.scanCount,
+                    options = listOf(0, 500, 1000, 2000, 5000, 10000).map { count ->
+                        count to if (count == 0) {
+                            state.mode.totalBudget.toString()
+                        } else count.toString()
+                    },
+                    selected = state.settings.scanCount,
+                    onSelect = { count ->
+                        vm.updateSettings { it.copy(scanCount = count) }
+                    },
+                )
                 Text(s.ipFamily, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("IPv4", state.settings.ipFamily == "v4",
-                        { vm.setIpFamily("v4") }, Modifier.weight(1f))
-                    Pill("IPv6", state.settings.ipFamily == "v6",
-                        { vm.setIpFamily("v6") }, Modifier.weight(1f))
-                    Pill(
-                        if (state.settings.language == "fa") "هر دو" else "Both",
-                        state.settings.ipFamily == "both",
-                        { vm.setIpFamily("both") }, Modifier.weight(1f),
-                    )
-                }
+                Segmented(
+                    options = listOf(
+                        "v4" to "IPv4", "v6" to "IPv6",
+                        "both" to if (state.settings.language == "fa") "هر دو" else "Both",
+                    ),
+                    selected = state.settings.ipFamily,
+                    onSelect = { vm.setIpFamily(it) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(
                     "${state.selectedRanges.size} ${s.selected} · ${s.ranges}",
                     style = MaterialTheme.typography.bodySmall,
@@ -810,12 +839,9 @@ private fun ScanTab(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             if (!state.scanning) {
                 Box(
-                    Modifier.weight(1f).height(58.dp)
-                        .shadow(14.dp, RoundedCornerShape(18.dp))
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.horizontalGradient(listOf(VioletDeep, Violet, Cyan))
-                        )
+                    Modifier.weight(1f).height(56.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(VioletDeep)
                         .clickable {
                             if (Build.VERSION.SDK_INT >= 33) {
                                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -837,8 +863,8 @@ private fun ScanTab(
                 if (state.paused) {
                     Button(
                         onClick = { vm.resumeScan() },
-                        modifier = Modifier.weight(1f).height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f).height(56.dp),
+                        shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = VioletDeep),
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -847,8 +873,8 @@ private fun ScanTab(
                 } else {
                     OutlinedButton(
                         onClick = { vm.pauseScan() },
-                        modifier = Modifier.weight(1f).height(58.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.weight(1f).height(56.dp),
+                        shape = RoundedCornerShape(16.dp),
                     ) {
                         Icon(Icons.Filled.Pause, contentDescription = null)
                         Spacer(Modifier.width(6.dp)); Text(s.pause)
@@ -856,8 +882,8 @@ private fun ScanTab(
                 }
                 Button(
                     onClick = { vm.stopScan() },
-                    modifier = Modifier.weight(1f).height(58.dp),
-                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.weight(1f).height(56.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error
                     ),
@@ -947,27 +973,25 @@ private fun ScanTab(
                 }
                 AnimatedVisibility(advanced) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill(
-                                s.domainPresetAws,
-                                state.settings.probeDomain == AppSettings.DEFAULT_DOMAIN,
-                                {
+                        Segmented(
+                            options = listOf(
+                                true to s.domainPresetAws,
+                                false to s.domainPresetCustom,
+                            ),
+                            selected = state.settings.probeDomain ==
+                                AppSettings.DEFAULT_DOMAIN,
+                            onSelect = { aws ->
+                                if (aws) {
                                     vm.updateSettings {
                                         it.copy(
                                             probeDomain = AppSettings.DEFAULT_DOMAIN,
                                             probePath = AppSettings.DEFAULT_PATH,
                                         )
                                     }
-                                },
-                                Modifier.weight(1f),
-                            )
-                            Pill(
-                                s.domainPresetCustom,
-                                state.settings.probeDomain != AppSettings.DEFAULT_DOMAIN,
-                                { },
-                                Modifier.weight(1f),
-                            )
-                        }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                         OutlinedTextField(
                             value = state.settings.probeDomain,
                             onValueChange = { value ->
@@ -1057,8 +1081,9 @@ private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bool
     val snapshot = state.snapshot
     var query by remember { mutableStateOf("") }
     var familyFilter by remember { mutableStateOf("all") }
+    var groupMenu by remember { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1110,38 +1135,53 @@ private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bool
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Violet),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(s.filterAll, familyFilter == "all", { familyFilter = "all" }, Modifier.weight(1f))
-            Pill("IPv4", familyFilter == "v4", { familyFilter = "v4" }, Modifier.weight(1f))
-            Pill("IPv6", familyFilter == "v6", { familyFilter = "v6" }, Modifier.weight(1f))
-            Pill(
-                s.globalRanges, familyFilter == "global",
-                { familyFilter = "global" }, Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(
-                s.selectGlobalV4, false,
-                { vm.setRangeGroup({ it.isGlobal && !it.ipv6 }, true) },
-                Modifier.weight(1f),
-            )
-            Pill(
-                s.selectAllV4, false,
-                { vm.setRangeGroup({ !it.ipv6 }, true) },
-                Modifier.weight(1f),
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Pill(
-                s.selectV6, false,
-                { vm.setRangeGroup({ it.ipv6 }, true) },
-                Modifier.weight(1f),
-            )
-            Pill(
-                s.clearSelection, false,
-                { vm.clearRangeSelection() },
-                Modifier.weight(1f),
-            )
+        Segmented(
+            options = listOf(
+                "all" to s.filterAll, "v4" to "IPv4",
+                "v6" to "IPv6", "global" to s.globalRanges,
+            ),
+            selected = familyFilter,
+            onSelect = { familyFilter = it },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                OutlinedButton(
+                    onClick = { groupMenu = true },
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(s.selectGlobalV4.substringBefore(" "))
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.ArrowDropDown, contentDescription = null, Modifier.size(20.dp))
+                }
+                DropdownMenu(expanded = groupMenu, onDismissRequest = { groupMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(s.selectGlobalV4) },
+                        onClick = {
+                            vm.setRangeGroup({ it.isGlobal && !it.ipv6 }, true)
+                            groupMenu = false
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(s.selectAllV4) },
+                        onClick = {
+                            vm.setRangeGroup({ !it.ipv6 }, true)
+                            groupMenu = false
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(s.selectV6) },
+                        onClick = {
+                            vm.setRangeGroup({ it.ipv6 }, true)
+                            groupMenu = false
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.clearRangeSelection() }) {
+                Text(s.clearSelection)
+            }
         }
         val visible = remember(snapshot, query, familyFilter) {
             snapshot.ranges.filter { range ->
@@ -1192,7 +1232,7 @@ private fun RangeRow(
                 if (selected) Violet.copy(alpha = 0.12f) else Color.Transparent
             )
             .clickable(onClick = onToggle)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
@@ -1269,12 +1309,12 @@ private fun ResultsTab(
         )
     }
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header", contentType = "header") {
-            GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(20.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         LogoMark(44, scanning = state.scanning || state.stage2Running)
                         Spacer(Modifier.width(12.dp))
@@ -1313,87 +1353,106 @@ private fun ResultsTab(
             }
         }
         item(key = "filters", contentType = "filters") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.filterAll, qualityFilter == null,
-                        { qualityFilter = null }, Modifier.weight(1f))
-                    Pill(s.qualityExcellent, qualityFilter == Quality.EXCELLENT,
-                        { qualityFilter = Quality.EXCELLENT }, Modifier.weight(1f))
-                    Pill(s.qualityGood, qualityFilter == Quality.GOOD,
-                        { qualityFilter = Quality.GOOD }, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.qualityUsable, qualityFilter == Quality.USABLE,
-                        { qualityFilter = Quality.USABLE }, Modifier.weight(1.4f))
-                    Pill(s.qualityWeak, qualityFilter == Quality.WEAK,
-                        { qualityFilter = Quality.WEAK }, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.sortScore, !sortByLatency,
-                        { sortByLatency = false }, Modifier.weight(1f))
-                    Pill(s.sortLatency, sortByLatency,
-                        { sortByLatency = true }, Modifier.weight(1f))
-                    Pill(
-                        s.copyTop, false,
-                        {
-                            onCopy(
-                                state.results.sortedByDescending { it.score }
-                                    .take(20).joinToString("\n") { it.ip }
-                            )
-                        },
-                        Modifier.weight(1.4f),
+            var menuExpanded by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.weight(1.2f)) {
+                    SelectorRow(
+                        label = "",
+                        options = listOf<Pair<Quality?, String>>(
+                            null to s.filterAll,
+                            Quality.EXCELLENT to s.qualityExcellent,
+                            Quality.GOOD to s.qualityGood,
+                            Quality.USABLE to s.qualityUsable,
+                            Quality.WEAK to s.qualityWeak,
+                        ),
+                        selected = qualityFilter,
+                        onSelect = { qualityFilter = it },
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(
-                        "${s.save} ${s.exportTxt}", false,
-                        {
-                            pendingSave = "cloudfront-ips.txt" to Export.txt(state.results)
-                            saveLauncher.launch("cloudfront-ips.txt")
-                        },
-                        Modifier.weight(1f),
-                    )
-                    Pill(
-                        s.exportCsv, false,
-                        {
-                            pendingSave = "cloudfront-results.csv" to Export.csv(shown)
-                            saveLauncher.launch("cloudfront-results.csv")
-                        },
-                        Modifier.weight(1f),
-                    )
-                    Pill(
-                        s.exportJson, false,
-                        {
-                            pendingSave = "cloudfront-results.json" to Export.json(shown)
-                            saveLauncher.launch("cloudfront-results.json")
-                        },
-                        Modifier.weight(1f),
-                    )
-                    Pill(
-                        s.share, false,
-                        { shareText(context, Export.txt(state.results)) },
-                        Modifier.weight(1f),
+                Box(Modifier.weight(1f)) {
+                    SelectorRow(
+                        label = "",
+                        options = listOf(false to s.sortScore, true to s.sortLatency),
+                        selected = sortByLatency,
+                        onSelect = { sortByLatency = it },
                     )
                 }
-                if (state.parsedConfig != null && state.results.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill(
-                            s.exportConfigs, false,
-                            {
-                                val provenIps = state.stage2Results.values
-                                    .filter { it.proven }.map { it.ip }
-                                val ips = provenIps.ifEmpty { state.results.map { it.ip } }
-                                pendingSave = "cloudfront-configs.txt" to
-                                    Export.configs(state.parsedConfig, ips)
-                                saveLauncher.launch("cloudfront-configs.txt")
+                Box {
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = s.share)
+                    }
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(s.copyTop) },
+                            onClick = {
+                                menuExpanded = false
+                                onCopy(
+                                    state.results.sortedByDescending { it.score }
+                                        .take(20).joinToString("\n") { it.ip }
+                                )
                             },
-                            Modifier.weight(1f),
                         )
-                        Pill(
-                            s.neighborScan, false,
-                            { vm.scanNeighbors() },
-                            Modifier.weight(1.4f),
+                        DropdownMenuItem(
+                            text = { Text("${s.save} ${s.exportTxt}") },
+                            onClick = {
+                                menuExpanded = false
+                                pendingSave = "cloudfront-ips.txt" to Export.txt(state.results)
+                                saveLauncher.launch("cloudfront-ips.txt")
+                            },
                         )
+                        DropdownMenuItem(
+                            text = { Text(s.exportCsv) },
+                            onClick = {
+                                menuExpanded = false
+                                pendingSave = "cloudfront-results.csv" to Export.csv(shown)
+                                saveLauncher.launch("cloudfront-results.csv")
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(s.exportJson) },
+                            onClick = {
+                                menuExpanded = false
+                                pendingSave = "cloudfront-results.json" to Export.json(shown)
+                                saveLauncher.launch("cloudfront-results.json")
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(s.share) },
+                            onClick = {
+                                menuExpanded = false
+                                shareText(context, Export.txt(state.results))
+                            },
+                        )
+                        if (state.parsedConfig != null && state.results.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(s.exportConfigs) },
+                                onClick = {
+                                    menuExpanded = false
+                                    val provenIps = state.stage2Results.values
+                                        .filter { it.proven }.map { it.ip }
+                                    val ips = provenIps.ifEmpty {
+                                        state.results.map { it.ip }
+                                    }
+                                    pendingSave = "cloudfront-configs.txt" to
+                                        Export.configs(state.parsedConfig, ips)
+                                    saveLauncher.launch("cloudfront-configs.txt")
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.neighborScan) },
+                                onClick = {
+                                    menuExpanded = false
+                                    vm.scanNeighbors()
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1434,16 +1493,14 @@ private fun ResultsTab(
                         )
                     }
                     Text(s.stage2Limit, style = MaterialTheme.typography.titleSmall)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(10, 20, 50, 10_000).forEach { limit ->
-                            Pill(
-                                if (limit >= 10_000) s.filterAll else limit.toString(),
-                                state.stage2Limit == limit,
-                                { vm.setStage2Limit(limit) },
-                                Modifier.weight(1f),
-                            )
-                        }
-                    }
+                    Segmented(
+                        options = listOf(10, 20, 50, 10_000).map { limit ->
+                            limit to if (limit >= 10_000) s.filterAll else limit.toString()
+                        },
+                        selected = state.stage2Limit,
+                        onSelect = { vm.setStage2Limit(it) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = { vm.startStage2() },
@@ -1518,7 +1575,7 @@ private fun ResultsTab(
                 Text(s.history, style = MaterialTheme.typography.titleMedium)
             }
             items(state.sessions, key = { "session-" + it.id }, contentType = { "session" }) { session ->
-                GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(14.dp)) {
+                GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
@@ -1544,7 +1601,7 @@ private fun ResultsTab(
         }
         if (state.logs.isNotEmpty()) {
             item(key = "logs", contentType = "logs") {
-                GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(14.dp)) {
+                GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
                     Column {
                         Row(
                             Modifier.fillMaxWidth().clickable { showLogs = !showLogs },
@@ -1582,7 +1639,7 @@ private fun ResultCard(
     result: ProbeResult, s: Strings, dark: Boolean,
     onCopyIp: () -> Unit, onShareIp: () -> Unit,
 ) {
-    GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(14.dp)) {
+    GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 QualityBadge(result.quality(), s)
@@ -1654,7 +1711,7 @@ private fun Stage2Card(
         result.wsUpgradeOk -> Amber
         else -> MaterialTheme.colorScheme.error
     }
-    GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(14.dp)) {
+    GlassCard(dark, Modifier.fillMaxWidth(), PaddingValues(18.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(shape = RoundedCornerShape(50), color = statusColor.copy(alpha = 0.16f)) {
@@ -1762,42 +1819,38 @@ private fun Stage2Card(
                 }
             }
             if (result.proven) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.copyConfig, false, onCopyConfig, Modifier.weight(1.2f))
-                    Pill(s.share, false, onShareConfig, Modifier.weight(1f))
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape)
-                            .background(Violet.copy(alpha = 0.16f))
-                            .clickable(onClick = onQr),
-                        contentAlignment = Alignment.Center,
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Button(
+                        onClick = onCopyConfig,
+                        modifier = Modifier.weight(1f).height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = VioletDeep),
                     ) {
-                        Icon(Icons.Filled.QrCode, contentDescription = "QR", Modifier.size(20.dp))
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.copyConfig, fontWeight = FontWeight.Bold)
                     }
-                    Box(
-                        Modifier.weight(1.2f).height(40.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(
-                                Brush.horizontalGradient(listOf(VioletDeep, Cyan))
-                            )
-                            .clickable(enabled = !speedRunning, onClick = onSpeed),
-                        contentAlignment = Alignment.Center,
+                    IconButton(onClick = onShareConfig) {
+                        Icon(Icons.Filled.Share, contentDescription = s.share)
+                    }
+                    IconButton(onClick = onQr) {
+                        Icon(Icons.Filled.QrCode, contentDescription = "QR")
+                    }
+                    OutlinedButton(
+                        onClick = onSpeed,
+                        enabled = !speedRunning,
+                        modifier = Modifier.height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
                     ) {
                         if (speedRunning) {
-                            CircularProgressIndicator(
-                                Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp
-                            )
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                         } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Filled.Speed, contentDescription = null,
-                                    Modifier.size(18.dp), tint = Color.White,
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    s.speedTest, color = Color.White,
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
+                            Icon(Icons.Filled.Speed, contentDescription = null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(s.speedTest)
                         }
                     }
                 }
@@ -1820,7 +1873,7 @@ private fun formatMbps(value: Double?): String =
 private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Boolean) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1829,7 +1882,7 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
             Column {
                 Text(s.settings, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    s.appName + " 1.2.0", style = MaterialTheme.typography.bodySmall,
+                    s.appName + " 1.3.0", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -1837,56 +1890,48 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bo
         GlassCard(dark, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(s.language, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("فارسی", state.settings.language == "fa",
-                        { vm.updateSettings { it.copy(language = "fa") } }, Modifier.weight(1f))
-                    Pill("English", state.settings.language == "en",
-                        { vm.updateSettings { it.copy(language = "en") } }, Modifier.weight(1f))
-                }
+                Segmented(
+                    options = listOf("fa" to "فارسی", "en" to "English"),
+                    selected = state.settings.language,
+                    onSelect = { lang -> vm.updateSettings { it.copy(language = lang) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(s.theme, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.themeSystem, state.settings.theme == "system",
-                        { vm.updateSettings { it.copy(theme = "system") } }, Modifier.weight(1f))
-                    Pill(s.themeDark, state.settings.theme == "dark",
-                        { vm.updateSettings { it.copy(theme = "dark") } }, Modifier.weight(1f))
-                    Pill(s.themeLight, state.settings.theme == "light",
-                        { vm.updateSettings { it.copy(theme = "light") } }, Modifier.weight(1f))
-                }
+                Segmented(
+                    options = listOf(
+                        "system" to s.themeSystem,
+                        "dark" to s.themeDark,
+                        "light" to s.themeLight,
+                    ),
+                    selected = state.settings.theme,
+                    onSelect = { theme -> vm.updateSettings { it.copy(theme = theme) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
         GlassCard(dark, Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(s.repeats, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    (3..6).forEach { n ->
-                        Pill(
-                            n.toString(), state.settings.stage2Repeats == n,
-                            { vm.updateSettings { it.copy(stage2Repeats = n) } },
-                            Modifier.weight(1f),
-                        )
-                    }
-                }
+                Segmented(
+                    options = (3..6).map { it to it.toString() },
+                    selected = state.settings.stage2Repeats,
+                    onSelect = { v -> vm.updateSettings { it.copy(stage2Repeats = v) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(s.stage2Concurrency, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(2, 4, 8, 12).forEach { n ->
-                        Pill(
-                            n.toString(), state.settings.stage2Concurrency == n,
-                            { vm.updateSettings { it.copy(stage2Concurrency = n) } },
-                            Modifier.weight(1f),
-                        )
-                    }
-                }
+                Segmented(
+                    options = listOf(2, 4, 8, 12).map { it to it.toString() },
+                    selected = state.settings.stage2Concurrency,
+                    onSelect = { v -> vm.updateSettings { it.copy(stage2Concurrency = v) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(s.speedSize, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(256, 512, 1024, 2048, 5120).forEach { kb ->
-                        Pill(
-                            if (kb >= 1024) "${kb / 1024} MB" else "$kb KB",
-                            state.settings.speedSizeKb == kb,
-                            { vm.updateSettings { it.copy(speedSizeKb = kb) } },
-                            Modifier.weight(1f),
-                        )
-                    }
-                }
+                Segmented(
+                    options = listOf(256, 512, 1024, 2048, 5120).map { kb -> kb to if (kb >= 1024) "${kb / 1024} MB" else "$kb KB" },
+                    selected = state.settings.speedSizeKb,
+                    onSelect = { v -> vm.updateSettings { it.copy(speedSizeKb = v) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 var seedText by remember(state.settings.seed) {
                     mutableStateOf(state.settings.seed.toString())
                 }
@@ -2000,13 +2045,13 @@ internal fun ScannerPreview(state: UiState, dark: Boolean, tab: Int) {
     val colors = if (dark) darkColorScheme(
         primary = Violet, secondary = Cyan, tertiary = Amber,
         background = Navy, surface = Navy2,
-        surfaceVariant = Color(0xFF1B2942),
+        surfaceVariant = Color(0xFF1E2A3F),
         onBackground = Color(0xFFF2F5FA), onSurface = Color(0xFFF2F5FA),
         onSurfaceVariant = Color(0xFFA7B3C7),
     ) else lightColorScheme(
         primary = VioletDeep, secondary = Color(0xFF0891B2), tertiary = Color(0xFFD97A00),
-        background = Color(0xFFEEF2F8), surface = Color.White,
-        surfaceVariant = Color(0xFFE2E9F4),
+        background = Color(0xFFF5F7FA), surface = Color.White,
+        surfaceVariant = Color(0xFFEAEEF4),
         onBackground = Color(0xFF101A2C), onSurface = Color(0xFF101A2C),
         onSurfaceVariant = Color(0xFF51617A),
     )
