@@ -29,6 +29,9 @@ jobs:
       - name: Unit tests (core + app)
         run: gradle :core:test :app:testDebugUnitTest --stacktrace
 
+      - name: Record UI screenshots (Paparazzi)
+        run: gradle :app:recordPaparazziDebug --console=plain
+
       - name: Lint release
         run: gradle :app:lintRelease
 
@@ -79,5 +82,6 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
+            app/src/test/snapshots/images/*.png
             apk-sha256.txt
           if-no-files-found: error
