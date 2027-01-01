@@ -528,9 +528,14 @@ private fun Pill(
             style = MaterialTheme.typography.labelLarge.copy(
                 // Vazirmatn digit advances clip in some renderers; pure
                 // numeric labels use the platform sans for exact width.
-                fontFamily = if (label.all { it.isDigit() || it == '/' || it == '.' }) {
+                fontFamily = if (label.all {
+                        it.isDigit() || it in "/. MBK"
+                    }) {
                     FontFamily.SansSerif
                 } else AppFont,
+                textDirection = if (label.all {
+                        it.isDigit() || it in "/. MBK"
+                    }) TextDirection.Ltr else TextDirection.Content,
             ),
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, softWrap = false,
@@ -717,7 +722,9 @@ private fun ScanTab(
                                     Spacer(Modifier.width(10.dp))
                                     Text(
                                         "${result.pingMs ?: result.tcpMs ?: "-"} ms",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            textDirection = TextDirection.Ltr
+                                        ),
                                         color = Cyan, fontWeight = FontWeight.Bold,
                                     )
                                     Spacer(Modifier.weight(1f))
@@ -1063,7 +1070,9 @@ private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Bool
                     Text(
                         "IPv4 ${snapshot.ipv4Count} · IPv6 ${snapshot.ipv6Count} · " +
                             "${state.selectedRanges.size} ${s.selected}",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDirection = TextDirection.Ltr
+                        ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -1312,8 +1321,10 @@ private fun ResultsTab(
                         { qualityFilter = Quality.EXCELLENT }, Modifier.weight(1f))
                     Pill(s.qualityGood, qualityFilter == Quality.GOOD,
                         { qualityFilter = Quality.GOOD }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill(s.qualityUsable, qualityFilter == Quality.USABLE,
-                        { qualityFilter = Quality.USABLE }, Modifier.weight(1f))
+                        { qualityFilter = Quality.USABLE }, Modifier.weight(1.4f))
                     Pill(s.qualityWeak, qualityFilter == Quality.WEAK,
                         { qualityFilter = Quality.WEAK }, Modifier.weight(1f))
                 }
@@ -1577,8 +1588,10 @@ private fun ResultCard(
                 QualityBadge(result.quality(), s)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "${s.ping} ${result.pingMs ?: result.tcpMs ?: "-"} ms",
-                    style = MaterialTheme.typography.titleMedium,
+                    "${result.pingMs ?: result.tcpMs ?: "-"} ms",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        textDirection = TextDirection.Ltr
+                    ),
                     color = Cyan, fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.weight(1f))
@@ -1680,8 +1693,8 @@ private fun Stage2Card(
             )
             if (result.samplesMs.isNotEmpty()) {
                 Text(
-                    "${s.samples}: " +
-                        result.samplesMs.joinToString(" · ") { "${it}ms" },
+                    result.samplesMs.joinToString(" · ") { "${it}ms" } +
+                        "  :${s.samples}",
                     style = TextStyle(
                         fontSize = 13.sp, lineHeight = 20.sp,
                         textDirection = TextDirection.Ltr,
@@ -1690,12 +1703,21 @@ private fun Stage2Card(
                 )
             }
             if (result.bytesIn > 0 || result.bytesOut > 0) {
-                Text(
-                    "${s.transferred}: ↓ ${formatBytes(result.bytesIn)} · " +
-                        "↑ ${formatBytes(result.bytesOut)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "${s.transferred}:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        "↓ ${formatBytes(result.bytesIn)} · " +
+                            "↑ ${formatBytes(result.bytesOut)}",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            textDirection = TextDirection.Ltr
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (result.downloadMbps != null || result.uploadMbps != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
