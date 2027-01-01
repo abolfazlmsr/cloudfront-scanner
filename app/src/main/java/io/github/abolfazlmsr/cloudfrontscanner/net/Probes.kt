@@ -39,7 +39,10 @@ import javax.net.ssl.SSLPeerUnverifiedException
 /** Forces resolution of [hostname] to one candidate IP. SNI and certificate
  *  hostname verification still use the real hostname, with the platform
  *  trust manager — TLS is never made insecure. */
-private fun forcedDns(ip: String): Dns = Dns { _ -> listOf(InetAddress.getByName(ip)) }
+private fun forcedDns(ip: String): Dns = object : Dns {
+    override fun lookup(hostname: String): List<InetAddress> =
+        listOf(InetAddress.getByName(ip))
+}
 
 private class Timings : EventListener() {
     var callStart = 0L
