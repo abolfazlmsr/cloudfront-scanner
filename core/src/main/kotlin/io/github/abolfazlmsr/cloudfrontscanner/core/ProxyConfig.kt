@@ -185,7 +185,10 @@ data class ProxyConfig(
         fun isValidHostname(name: String): Boolean {
             if (name.isEmpty() || name.length > 253) return false
             if (name == "cloudfront.net") return false // bare apex is not a distribution
-            return name.split('.').all { label ->
+            val labels = name.split('.')
+            // All-numeric dotted strings are (possibly broken) IPs, not names.
+            if (labels.last().all { it.isDigit() }) return false
+            return labels.all { label ->
                 label.isNotEmpty() && label.length <= 63 &&
                     label.all { it.isLetterOrDigit() || it == '-' } &&
                     !label.startsWith('-') && !label.endsWith('-')
