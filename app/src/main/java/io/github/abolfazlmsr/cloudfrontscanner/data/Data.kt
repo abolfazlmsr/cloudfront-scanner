@@ -196,6 +196,9 @@ class RangesRepository(
                 }
                 val body = response.body?.string()
                     ?: return@withContext UpdateResult.Failed("empty body", current)
+                if (body.length > 8_000_000) {
+                    return@withContext UpdateResult.Failed("ranges file too large", current)
+                }
                 val now = System.currentTimeMillis()
                 when (val parsed = RangesParser.parse(body, response.header("ETag"), now)) {
                     is RangesParser.Result.Invalid ->
@@ -209,7 +212,10 @@ class RangesRepository(
                             }
                             val tmp = File(context.filesDir, "cloudfront-ranges.tmp")
                             tmp.writeText(body)
-                            tmp.renameTo(currentFile)
+                            if (!tmp.renameTo(currentFile)) {
+                                tmp.copyTo(currentFile, overwrite = true)
+                                tmp.delete()
+                            }
                             settings.saveRangesMeta(parsed.snapshot.etag, now)
                             UpdateResult.Updated(parsed.snapshot)
                         }
@@ -235,7 +241,7 @@ data class SessionEntity(
     val status: String = "running", // running | paused | done | stopped
 )
 
-@Entity(tableName = "results")
+@Entity(tableName = "results", indices = [androidx.room.Index("sessionId")])
 data class ResultEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val sessionId: Long,
@@ -305,7 +311,7 @@ interface ScanDao {
     suspend fun deleteSession(sessionId: Long)
 }
 
-@Database(entities = [SessionEntity::class, ResultEntity::class], version = 2, exportSchema = false)
+@Database(entities = [SessionEntity::class, ResultEntity::class], version = 3, exportSchema = false)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -323,5 +329,13 @@ abstract class ScanDatabase : RoomDatabase() {
 private val MIGRATION_1_2 = object : Migration(1, 2) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE results ADD COLUMN port INTEGER NOT NULL DEFAULT 443")
+    }
+}
+
+private val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS index_results_sessionId ON results (sessionId)"
+        )
     }
 }

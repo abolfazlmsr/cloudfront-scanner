@@ -322,6 +322,10 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
         val budget = if (state.settings.scanCount > 0) state.settings.scanCount
         else state.mode.totalBudget
+        // Fresh sample every scan (the fixed seed used to re-probe the
+        // exact same IPs forever); the seed is logged for reproducibility.
+        val effectiveSeed = state.settings.seed xor System.currentTimeMillis()
+        log("scan seed=$effectiveSeed")
         val perRangeCap = maxOf(state.mode.perRangeCap, budget / 50)
         val targets: List<SampleTarget> = if (state.useManual) {
             try {
@@ -329,7 +333,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     state.manualText,
                     maxTargets = budget,
                     perRangeCap = perRangeCap * 4,
-                    seed = state.settings.seed,
+                    seed = effectiveSeed,
                 )
                 if (parsed.errors.isNotEmpty()) {
                     log("manual input errors: ${parsed.errors.take(5)}")
@@ -343,7 +347,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             if (chosen.isEmpty()) {
                 _state.update { it.copy(error = "no ranges selected") }; return
             }
-            Sampler.sample(chosen, budget, perRangeCap, state.settings.seed)
+            Sampler.sample(chosen, budget, perRangeCap, effectiveSeed)
         }
         if (targets.isEmpty()) {
             _state.update { it.copy(error = "no targets") }; return
@@ -620,8 +624,17 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         when (val result = ProxyConfig.parse(text)) {
-            is ProxyConfig.Result.Ok ->
-                _state.update { it.copy(parsedConfig = result.config, configError = null) }
+            is ProxyConfig.Result.Ok -> {
+                val config = result.config
+                val unsupported = when {
+                    config.security == "reality" -> "reality is not supported for CloudFront WS test"
+                    !config.isWebSocket -> "only WebSocket transport works through CloudFront"
+                    else -> null
+                }
+                _state.update {
+                    it.copy(parsedConfig = config, configError = unsupported)
+                }
+            }
             is ProxyConfig.Result.Invalid ->
                 _state.update { it.copy(parsedConfig = null, configError = result.message) }
         }

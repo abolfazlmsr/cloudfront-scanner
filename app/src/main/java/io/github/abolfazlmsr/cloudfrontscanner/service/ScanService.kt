@@ -49,7 +49,7 @@ class ScanService : Service() {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun buildNotification(text: String): Notification {
@@ -101,20 +101,12 @@ class ScanService : Service() {
         fun update(context: Context, text: String) {
             // Notify directly: startService from the background is blocked
             // on modern Android even when the foreground service is running.
+            // Rebuild the full notification so Pause/Resume/Stop actions
+            // survive progress updates.
             val manager = context.getSystemService(NotificationManager::class.java)
-            val openIntent = PendingIntent.getActivity(
-                context, 0, Intent(context, MainActivity::class.java),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            )
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .setContentTitle("CloudFront Scanner")
-                .setContentText(text)
-                .setContentIntent(openIntent)
-                .setOngoing(true)
-                .setOnlyAlertOnce(true)
-                .build()
-            runCatching { manager.notify(NOTIFICATION_ID, notification) }
+            val service = ScanService()
+            service.attachBaseContext(context)
+            runCatching { manager.notify(NOTIFICATION_ID, service.buildNotification(text)) }
         }
 
         fun stop(context: Context) {

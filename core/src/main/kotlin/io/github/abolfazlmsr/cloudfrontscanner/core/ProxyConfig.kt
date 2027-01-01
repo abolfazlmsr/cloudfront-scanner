@@ -104,8 +104,13 @@ data class ProxyConfig(
             }
             val transport = (params["type"] ?: "tcp").lowercase()
             val security = (params["security"] ?: if (protocol == "trojan") "tls" else "none").lowercase()
-            val sni = params["sni"] ?: params["peer"] ?: ""
-            val host = params["host"] ?: ""
+            // Preserve the original hostname as SNI/Host when the link
+            // omits them, otherwise replacing the address with a candidate
+            // IP would silently turn SNI/Host into that IP on export.
+            val addressIsHostname = isValidHostname(address)
+            val host = params["host"] ?: if (addressIsHostname) address else ""
+            val sni = params["sni"] ?: params["peer"]
+                ?: host.ifBlank { if (addressIsHostname) address else "" }
             val path = params["path"]?.ifBlank { "/" } ?: "/"
             if (sni.isNotBlank() && !isValidHostname(sni)) return Result.Invalid("bad sni")
             if (host.isNotBlank() && !isValidHostname(host.substringBefore(':'))) {

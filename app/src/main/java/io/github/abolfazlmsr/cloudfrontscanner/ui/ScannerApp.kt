@@ -485,14 +485,14 @@ private fun Pill(
                 RoundedCornerShape(50),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
+            .padding(horizontal = 8.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             style = MaterialTheme.typography.labelLarge,
             color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
+            maxLines = 1, softWrap = false,
         )
     }
 }
@@ -501,8 +501,9 @@ private fun Pill(
 private fun StatBox(label: String, value: String, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
-            value, style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold, maxLines = 1,
+            value,
+            style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp),
+            fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
         )
         Text(
             label, style = MaterialTheme.typography.labelMedium,
@@ -531,7 +532,18 @@ private fun ScanTab(
         if (uri != null) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.use { stream ->
-                    val bytes = stream.readBytes()
+                    val bytes = run {
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(65_536)
+                        var total = 0
+                        while (total <= 2_000_000) {
+                            val n = stream.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            out.write(buffer, 0, n)
+                        }
+                        out.toByteArray()
+                    }
                     require(bytes.size <= 2_000_000) { "file too large (2 MB max)" }
                     vm.setManualText(String(bytes, Charsets.UTF_8))
                     vm.setUseManual(true)
@@ -671,10 +683,15 @@ private fun ScanTab(
                                     modifier = Modifier.weight(1f),
                                 )
                                 Text(
-                                    "${result.totalMs ?: "-"} ms · ${result.cfPop ?: ""}",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    "${result.cfPop ?: ""} · ${result.totalMs ?: "-"} ms",
+                                    style = TextStyle(
+                                        fontSize = 13.sp, lineHeight = 20.sp,
+                                        textDirection = TextDirection.Ltr,
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, softWrap = false,
                                 )
+                                Spacer(Modifier.width(6.dp))
                                 Icon(
                                     Icons.Filled.ContentCopy, contentDescription = s.copy,
                                     Modifier.size(18.dp),
@@ -704,15 +721,17 @@ private fun ScanTab(
                     }
                 }
                 Text(s.scanCount, style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0, 500, 1000, 2000, 5000, 10000).forEach { count ->
-                        Pill(
-                            if (count == 0) state.mode.totalBudget.toString()
-                            else count.toString(),
-                            state.settings.scanCount == count,
-                            { vm.updateSettings { it.copy(scanCount = count) } },
-                            Modifier.weight(1f),
-                        )
+                listOf(listOf(0, 500, 1000), listOf(2000, 5000, 10000)).forEach { rowCounts ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowCounts.forEach { count ->
+                            Pill(
+                                if (count == 0) state.mode.totalBudget.toString()
+                                else count.toString(),
+                                state.settings.scanCount == count,
+                                { vm.updateSettings { it.copy(scanCount = count) } },
+                                Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
                 Text(s.scanPort, style = MaterialTheme.typography.titleSmall)
@@ -1960,7 +1979,14 @@ private fun makeQr(text: String): Bitmap? = runCatching {
 
 private fun copyText(context: Context, text: String) {
     val clipboard = context.getSystemService(ClipboardManager::class.java)
-    clipboard.setPrimaryClip(ClipData.newPlainText("cloudfront-scanner", text))
+    val clip = ClipData.newPlainText("cloudfront-scanner", text)
+    if (Build.VERSION.SDK_INT >= 33) {
+        // Configs contain secrets: hide them from clipboard previews.
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    clipboard.setPrimaryClip(clip)
 }
 
 private fun shareText(context: Context, text: String) {
