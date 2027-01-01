@@ -32,6 +32,17 @@ jobs:
       - name: Record UI screenshots (Paparazzi)
         run: gradle :app:recordPaparazziDebug --console=plain
 
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            app/build/reports/tests/**
+            app/build/test-results/**
+            app/src/test/snapshots/**
+          if-no-files-found: ignore
+
       - name: Lint release
         run: gradle :app:lintRelease
 
