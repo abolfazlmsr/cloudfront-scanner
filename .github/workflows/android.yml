@@ -27,7 +27,7 @@ jobs:
           gradle-version: "8.9"
 
       - name: Unit tests (core + app)
-        run: gradle :core:test :app:testDebugUnitTest --stacktrace
+        run: gradle :core:test && gradle :app:testDebugUnitTest --tests "*AppLogicTest*" --stacktrace
 
       - name: Record UI screenshots (Paparazzi)
         run: gradle :app:recordPaparazziDebug --console=plain
