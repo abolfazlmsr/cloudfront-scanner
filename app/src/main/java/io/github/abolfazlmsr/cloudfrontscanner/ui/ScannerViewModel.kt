@@ -108,8 +108,35 @@ data class UiState(
         }
 }
 
+
+/** Actions the UI can trigger; lets screenshot tests render every screen
+ *  with a fake state and no Android services. */
+interface ScannerActions {
+    fun updateSettings(transform: (AppSettings) -> AppSettings)
+    fun setMode(mode: ScanMode)
+    fun setManualText(text: String)
+    fun setUseManual(value: Boolean)
+    fun setIpFamily(family: String)
+    fun toggleRange(cidr: String)
+    fun setRangeGroup(filter: (IpRange) -> Boolean, selected: Boolean)
+    fun clearRangeSelection()
+    fun updateRanges(silent: Boolean = false)
+    fun startScan()
+    fun pauseScan(auto: Boolean = false)
+    fun resumeScan()
+    fun stopScan()
+    fun setConfigText(text: String)
+    fun startStage2()
+    fun stopStage2()
+    fun speedTest(ip: String)
+    fun scanNeighbors()
+    fun loadSession(sessionId: Long)
+    fun deleteSession(sessionId: Long)
+    fun clearResults()
+}
+
 class ScannerViewModel(application: Application) : AndroidViewModel(application),
-    ScanControl.Listener {
+    ScanControl.Listener, ScannerActions {
 
     private val appContext: Context = application.applicationContext
     private val settingsStore = SettingsStore(appContext)
@@ -203,31 +230,31 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }.map { it.cidr }.toSet()
 
     // --- settings ---------------------------------------------------------
-    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+    override fun updateSettings(transform: (AppSettings) -> AppSettings) {
         // Optimistic local update so controls respond instantly; the
         // DataStore flow then confirms the same value.
         _state.update { it.copy(settings = transform(it.settings)) }
         viewModelScope.launch { settingsStore.update(transform) }
     }
 
-    fun setMode(mode: ScanMode) = _state.update { it.copy(mode = mode) }
-    fun setManualText(text: String) = _state.update { it.copy(manualText = text) }
-    fun setUseManual(value: Boolean) = _state.update { it.copy(useManual = value) }
+    override fun setMode(mode: ScanMode) = _state.update { it.copy(mode = mode) }
+    override fun setManualText(text: String) = _state.update { it.copy(manualText = text) }
+    override fun setUseManual(value: Boolean) = _state.update { it.copy(useManual = value) }
 
-    fun setIpFamily(family: String) {
+    override fun setIpFamily(family: String) {
         updateSettings { it.copy(ipFamily = family) }
         val snapshot = _state.value.snapshot ?: return
         _state.update { it.copy(selectedRanges = defaultSelection(snapshot, family)) }
     }
 
-    fun toggleRange(cidr: String) = _state.update {
+    override fun toggleRange(cidr: String) = _state.update {
         val selected = it.selectedRanges.toMutableSet()
         if (!selected.add(cidr)) selected.remove(cidr)
         it.copy(selectedRanges = selected)
     }
 
     /** Adds/removes a whole group without wiping the rest of the selection. */
-    fun setRangeGroup(filter: (IpRange) -> Boolean, selected: Boolean) {
+    override fun setRangeGroup(filter: (IpRange) -> Boolean, selected: Boolean) {
         val snapshot = _state.value.snapshot ?: return
         val group = snapshot.ranges.filter(filter).map { it.cidr }.toSet()
         _state.update {
@@ -238,9 +265,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearRangeSelection() = _state.update { it.copy(selectedRanges = emptySet()) }
+    override fun clearRangeSelection() = _state.update { it.copy(selectedRanges = emptySet()) }
 
-    fun updateRanges(silent: Boolean = false) {
+    override fun updateRanges(silent: Boolean) {
         val current = _state.value.snapshot ?: return
         if (_state.value.updatingRanges) return
         _state.update { it.copy(updatingRanges = true) }
@@ -287,7 +314,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- stage 1 ----------------------------------------------------------
-    fun startScan() {
+    override fun startScan() {
         val state = _state.value
         if (state.scanning) return
         val snapshot = state.snapshot ?: run {
@@ -349,7 +376,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** Opt-in neighbor discovery: rescan addresses around the best finds. */
-    fun scanNeighbors() {
+    override fun scanNeighbors() {
         val state = _state.value
         if (state.scanning || state.results.isEmpty()) return
         val neighbors = LinkedHashSet<String>()
@@ -564,20 +591,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         if (copy.isNotEmpty()) dao.insertResults(copy)
     }
 
-    fun pauseScan(auto: Boolean = false) {
+    override fun pauseScan(auto: Boolean) {
         if (!_state.value.scanning) return
         pauseRequested = true
         _state.update { it.copy(paused = true) }
         log(if (auto) "scan auto-paused (network)" else "scan paused")
     }
 
-    fun resumeScan() {
+    override fun resumeScan() {
         pauseRequested = false
         _state.update { it.copy(paused = false) }
         log("scan resumed")
     }
 
-    fun stopScan() {
+    override fun stopScan() {
         scanJob?.cancel()
     }
 
@@ -586,7 +613,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     override fun onStop() = stopScan()
 
     // --- stage 2 ----------------------------------------------------------
-    fun setConfigText(text: String) {
+    override fun setConfigText(text: String) {
         _state.update { it.copy(configText = text) }
         if (text.isBlank()) {
             _state.update { it.copy(parsedConfig = null, configError = null) }
@@ -600,7 +627,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun startStage2() {
+    override fun startStage2() {
         val state = _state.value
         val config = state.parsedConfig ?: return
         if (state.stage2Running) return
@@ -650,13 +677,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun stopStage2() {
+    override fun stopStage2() {
         stage2Job?.cancel()
         _state.update { it.copy(stage2Running = false) }
     }
 
     /** Real download+upload transfer through the tunnel for one proven IP. */
-    fun speedTest(ip: String) {
+    override fun speedTest(ip: String) {
         val state = _state.value
         val config = state.parsedConfig ?: return
         if (state.speedRunningIp != null) return
@@ -691,7 +718,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- history ----------------------------------------------------------
-    fun loadSession(sessionId: Long) {
+    override fun loadSession(sessionId: Long) {
         viewModelScope.launch {
             val results = dao.results(sessionId).map { it.toProbe() }
                 .filter { it.isCandidate }
@@ -709,14 +736,14 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun deleteSession(sessionId: Long) {
+    override fun deleteSession(sessionId: Long) {
         viewModelScope.launch {
             dao.deleteResults(sessionId)
             dao.deleteSession(sessionId)
         }
     }
 
-    fun clearResults() {
+    override fun clearResults() {
         _state.update {
             it.copy(
                 results = emptyList(), total = 0, sweepDone = 0, sweepOpen = 0,

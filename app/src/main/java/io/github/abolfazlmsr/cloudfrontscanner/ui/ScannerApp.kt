@@ -221,8 +221,11 @@ fun ScannerApp(viewModel: ScannerViewModel = viewModel()) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScaffold(state: UiState, s: Strings, vm: ScannerViewModel, dark: Boolean) {
-    var tab by remember { mutableIntStateOf(0) }
+private fun MainScaffold(
+    state: UiState, s: Strings, vm: ScannerActions, dark: Boolean,
+    initialTab: Int = 0,
+) {
+    var tab by remember { mutableIntStateOf(initialTab) }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -504,7 +507,7 @@ private fun ltr(text: String): TextStyle = TextStyle(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ScanTab(
-    state: UiState, s: Strings, vm: ScannerViewModel, dark: Boolean,
+    state: UiState, s: Strings, vm: ScannerActions, dark: Boolean,
     onCopy: (String) -> Unit, goResults: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -979,7 +982,7 @@ private fun QualityBadge(quality: Quality, s: Strings) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RangesTab(state: UiState, s: Strings, vm: ScannerViewModel, dark: Boolean) {
+private fun RangesTab(state: UiState, s: Strings, vm: ScannerActions, dark: Boolean) {
     val snapshot = state.snapshot
     var query by remember { mutableStateOf("") }
     var familyFilter by remember { mutableStateOf("all") }
@@ -1156,7 +1159,7 @@ private fun RangeRow(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ResultsTab(
-    state: UiState, s: Strings, vm: ScannerViewModel, dark: Boolean,
+    state: UiState, s: Strings, vm: ScannerActions, dark: Boolean,
     onCopy: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -1691,7 +1694,7 @@ private fun formatMbps(value: Double?): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SettingsTab(state: UiState, s: Strings, vm: ScannerViewModel, dark: Boolean) {
+private fun SettingsTab(state: UiState, s: Strings, vm: ScannerActions, dark: Boolean) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1817,6 +1820,59 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerViewModel, dark: 
             }
         }
         Spacer(Modifier.height(8.dp))
+    }
+}
+
+
+private object PreviewActions : ScannerActions {
+    override fun updateSettings(transform: (AppSettings) -> AppSettings) {}
+    override fun setMode(mode: ScanMode) {}
+    override fun setManualText(text: String) {}
+    override fun setUseManual(value: Boolean) {}
+    override fun setIpFamily(family: String) {}
+    override fun toggleRange(cidr: String) {}
+    override fun setRangeGroup(filter: (IpRange) -> Boolean, selected: Boolean) {}
+    override fun clearRangeSelection() {}
+    override fun updateRanges(silent: Boolean) {}
+    override fun startScan() {}
+    override fun pauseScan(auto: Boolean) {}
+    override fun resumeScan() {}
+    override fun stopScan() {}
+    override fun setConfigText(text: String) {}
+    override fun startStage2() {}
+    override fun stopStage2() {}
+    override fun speedTest(ip: String) {}
+    override fun scanNeighbors() {}
+    override fun loadSession(sessionId: Long) {}
+    override fun deleteSession(sessionId: Long) {}
+    override fun clearResults() {}
+}
+
+/** Renders the real UI with a supplied state; used by screenshot tests. */
+@Composable
+internal fun ScannerPreview(state: UiState, dark: Boolean, tab: Int) {
+    val strings = if (state.settings.language == "fa") FaStrings else EnStrings
+    val colors = if (dark) darkColorScheme(
+        primary = Violet, secondary = Cyan, tertiary = Amber,
+        background = Navy, surface = Navy2,
+        surfaceVariant = Color(0xFF1B2942),
+        onBackground = Color(0xFFF2F5FA), onSurface = Color(0xFFF2F5FA),
+        onSurfaceVariant = Color(0xFFA7B3C7),
+    ) else lightColorScheme(
+        primary = VioletDeep, secondary = Color(0xFF0891B2), tertiary = Color(0xFFD97A00),
+        background = Color(0xFFEEF2F8), surface = Color.White,
+        surfaceVariant = Color(0xFFE2E9F4),
+        onBackground = Color(0xFF101A2C), onSurface = Color(0xFF101A2C),
+        onSurfaceVariant = Color(0xFF51617A),
+    )
+    MaterialTheme(colorScheme = colors, typography = appTypography()) {
+        CompositionLocalProvider(
+            LocalLayoutDirection provides
+                if (state.settings.language == "fa") LayoutDirection.Rtl
+                else LayoutDirection.Ltr
+        ) {
+            MainScaffold(state, strings, PreviewActions, dark, initialTab = tab)
+        }
     }
 }
 
