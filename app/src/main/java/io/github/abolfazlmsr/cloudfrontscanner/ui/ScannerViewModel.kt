@@ -8,8 +8,8 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import io.github.abolfazlmsr.cloudfrontscanner.core.AdaptiveConcurrency
 import io.github.abolfazlmsr.cloudfrontscanner.core.Grade
+import io.github.abolfazlmsr.cloudfrontscanner.core.IpRange
 import io.github.abolfazlmsr.cloudfrontscanner.core.ProbeResult
 import io.github.abolfazlmsr.cloudfrontscanner.core.ProxyConfig
 import io.github.abolfazlmsr.cloudfrontscanner.core.RangesSnapshot
@@ -26,14 +26,13 @@ import io.github.abolfazlmsr.cloudfrontscanner.data.SessionEntity
 import io.github.abolfazlmsr.cloudfrontscanner.data.SettingsStore
 import io.github.abolfazlmsr.cloudfrontscanner.net.Stage1Probe
 import io.github.abolfazlmsr.cloudfrontscanner.net.Stage2Probe
+import io.github.abolfazlmsr.cloudfrontscanner.net.TcpSweep
 import io.github.abolfazlmsr.cloudfrontscanner.service.ScanControl
 import io.github.abolfazlmsr.cloudfrontscanner.service.ScanService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -41,11 +40,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
+
+enum class ScanPhase { IDLE, SWEEP, VERIFY, DONE }
 
 data class UiState(
     val settings: AppSettings = AppSettings(),
@@ -58,10 +61,20 @@ data class UiState(
     val useManual: Boolean = false,
     val scanning: Boolean = false,
     val paused: Boolean = false,
+    val phase: ScanPhase = ScanPhase.IDLE,
+    /** Targets in the current scan. */
     val total: Int = 0,
-    val done: Int = 0,
+    /** Sweep progress (TCP phase). */
+    val sweepDone: Int = 0,
+    val sweepOpen: Int = 0,
+    /** Verification progress (TLS+HTTP phase). */
+    val verifyDone: Int = 0,
+    val verifyTotal: Int = 0,
+    /** Candidates only — rejected IPs are counted, not listed. */
     val results: List<ProbeResult> = emptyList(),
-    val concurrencyNow: Int = 0,
+    val rejectedCounts: Map<RejectReason, Int> = emptyMap(),
+    val scanRatePerSec: Int = 0,
+    val etaSeconds: Int? = null,
     val witness: String? = null,
     val networkInfo: String = "",
     val vpnActive: Boolean = false,
@@ -69,16 +82,30 @@ data class UiState(
     val configError: String? = null,
     val parsedConfig: ProxyConfig? = null,
     val stage2Running: Boolean = false,
+    val stage2Done: Int = 0,
+    val stage2Total: Int = 0,
     val stage2Results: Map<String, Stage2Result> = emptyMap(),
+    val speedRunningIp: String? = null,
     val sessions: List<SessionEntity> = emptyList(),
     val hasCheckpoint: Boolean = false,
     val logs: List<String> = emptyList(),
     val error: String? = null,
 ) {
-    val candidates: List<ProbeResult> get() = results.filter { it.isCandidate }
+    val candidates: List<ProbeResult> get() = results
+    val done: Int get() = sweepDone
     val gradeA: Int get() = results.count { it.grade == Grade.A }
     val gradeB: Int get() = results.count { it.grade == Grade.B }
     val gradeC: Int get() = results.count { it.grade == Grade.C }
+    val rejectedTotal: Int get() = rejectedCounts.values.sum()
+    val progress: Float
+        get() = when {
+            total == 0 -> 0f
+            phase == ScanPhase.SWEEP -> 0.7f * sweepDone / total
+            phase == ScanPhase.VERIFY ->
+                0.7f + 0.3f * if (verifyTotal == 0) 1f else verifyDone.toFloat() / verifyTotal
+            phase == ScanPhase.DONE -> 1f
+            else -> 0f
+        }
 }
 
 class ScannerViewModel(application: Application) : AndroidViewModel(application),
@@ -94,18 +121,16 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     private var scanJob: Job? = null
     private var stage2Job: Job? = null
+    private var speedJob: Job? = null
     @Volatile private var pauseRequested = false
     private var currentSessionId: Long = 0
-    private var remainingTargets: List<SampleTarget> = emptyList()
     private val connectivity =
         appContext.getSystemService(ConnectivityManager::class.java)
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) {
             log("network lost")
-            if (_state.value.scanning && !_state.value.paused) {
-                pauseScan(auto = true)
-            }
+            if (_state.value.scanning && !_state.value.paused) pauseScan(auto = true)
             refreshNetworkInfo()
         }
         override fun onAvailable(network: Network) {
@@ -135,9 +160,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 _state.update {
                     it.copy(
                         snapshot = snapshot,
-                        selectedRanges = snapshot.ranges
-                            .filter { r -> r.isGlobal && !r.ipv6 }
-                            .map { r -> r.cidr }.toSet(),
+                        selectedRanges = defaultSelection(snapshot, it.settings.ipFamily),
                     )
                 }
                 log("ranges loaded syncToken=${snapshot.syncToken} v4=${snapshot.ipv4Count} v6=${snapshot.ipv6Count}")
@@ -170,8 +193,20 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         super.onCleared()
     }
 
+    private fun defaultSelection(snapshot: RangesSnapshot, family: String): Set<String> =
+        snapshot.ranges.filter { range ->
+            range.isGlobal && when (family) {
+                "v6" -> range.ipv6
+                "both" -> true
+                else -> !range.ipv6
+            }
+        }.map { it.cidr }.toSet()
+
     // --- settings ---------------------------------------------------------
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        // Optimistic local update so controls respond instantly; the
+        // DataStore flow then confirms the same value.
+        _state.update { it.copy(settings = transform(it.settings)) }
         viewModelScope.launch { settingsStore.update(transform) }
     }
 
@@ -179,18 +214,31 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
     fun setManualText(text: String) = _state.update { it.copy(manualText = text) }
     fun setUseManual(value: Boolean) = _state.update { it.copy(useManual = value) }
 
+    fun setIpFamily(family: String) {
+        updateSettings { it.copy(ipFamily = family) }
+        val snapshot = _state.value.snapshot ?: return
+        _state.update { it.copy(selectedRanges = defaultSelection(snapshot, family)) }
+    }
+
     fun toggleRange(cidr: String) = _state.update {
         val selected = it.selectedRanges.toMutableSet()
         if (!selected.add(cidr)) selected.remove(cidr)
         it.copy(selectedRanges = selected)
     }
 
-    fun selectRanges(filter: (io.github.abolfazlmsr.cloudfrontscanner.core.IpRange) -> Boolean) {
+    /** Adds/removes a whole group without wiping the rest of the selection. */
+    fun setRangeGroup(filter: (IpRange) -> Boolean, selected: Boolean) {
         val snapshot = _state.value.snapshot ?: return
+        val group = snapshot.ranges.filter(filter).map { it.cidr }.toSet()
         _state.update {
-            it.copy(selectedRanges = snapshot.ranges.filter(filter).map { r -> r.cidr }.toSet())
+            it.copy(
+                selectedRanges = if (selected) it.selectedRanges + group
+                else it.selectedRanges - group
+            )
         }
     }
+
+    fun clearRangeSelection() = _state.update { it.copy(selectedRanges = emptySet()) }
 
     fun updateRanges(silent: Boolean = false) {
         val current = _state.value.snapshot ?: return
@@ -205,26 +253,18 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             rangesMessage = "updated:${result.snapshot.syncToken}",
                             selectedRanges = it.selectedRanges.intersect(
                                 result.snapshot.ranges.map { r -> r.cidr }.toSet()
-                            ).ifEmpty {
-                                result.snapshot.ranges.filter { r -> r.isGlobal && !r.ipv6 }
-                                    .map { r -> r.cidr }.toSet()
-                            },
+                            ).ifEmpty { defaultSelection(result.snapshot, it.settings.ipFamily) },
                         )
                     }
                     log("ranges updated syncToken=${result.snapshot.syncToken}")
                 }
                 is RangesRepository.UpdateResult.NotModified -> {
-                    _state.update {
-                        it.copy(updatingRanges = false, rangesMessage = "not-modified")
-                    }
+                    _state.update { it.copy(updatingRanges = false, rangesMessage = "not-modified") }
                     if (!silent) log("ranges not modified (ETag)")
                 }
                 is RangesRepository.UpdateResult.Failed -> {
                     _state.update {
-                        it.copy(
-                            updatingRanges = false,
-                            rangesMessage = "failed:${result.message}",
-                        )
+                        it.copy(updatingRanges = false, rangesMessage = "failed:${result.message}")
                     }
                     log("ranges update failed, kept current: ${result.message}")
                 }
@@ -253,12 +293,15 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         val snapshot = state.snapshot ?: run {
             _state.update { it.copy(error = "ranges not loaded") }; return
         }
+        val budget = if (state.settings.scanCount > 0) state.settings.scanCount
+        else state.mode.totalBudget
+        val perRangeCap = maxOf(state.mode.perRangeCap, budget / 50)
         val targets: List<SampleTarget> = if (state.useManual) {
             try {
                 val parsed = Sampler.parseManual(
                     state.manualText,
-                    maxTargets = state.mode.totalBudget,
-                    perRangeCap = state.mode.perRangeCap * 4,
+                    maxTargets = budget,
+                    perRangeCap = perRangeCap * 4,
                     seed = state.settings.seed,
                 )
                 if (parsed.errors.isNotEmpty()) {
@@ -273,206 +316,238 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             if (chosen.isEmpty()) {
                 _state.update { it.copy(error = "no ranges selected") }; return
             }
-            Sampler.sample(
-                chosen, state.mode.totalBudget, state.mode.perRangeCap,
-                state.settings.seed,
-            )
+            Sampler.sample(chosen, budget, perRangeCap, state.settings.seed)
         }
         if (targets.isEmpty()) {
             _state.update { it.copy(error = "no targets") }; return
         }
-        if (!ProxyConfig.isValidHostname(state.settings.probeDomain)) {
+        // When the user pasted a config, its SNI is the most truthful
+        // stage-1 target; otherwise the chosen/default domain is used.
+        val config = state.parsedConfig
+        val domain = config?.effectiveSni?.takeIf { ProxyConfig.isValidHostname(it) }
+            ?: state.settings.probeDomain
+        if (!ProxyConfig.isValidHostname(domain)) {
             _state.update { it.copy(error = "invalid probe domain") }; return
         }
         _state.update { it.copy(scanning = true, error = null) }
         viewModelScope.launch {
             if (state.settings.witnessEnabled) {
-                val (ok, detail) = Stage1Probe.witness(
-                    state.settings.probeDomain, state.settings.probePath
-                )
+                val (ok, detail) = Stage1Probe.witness(domain, state.settings.probePath)
                 _state.update { it.copy(witness = "${if (ok) "ok" else "fail"}:$detail") }
-                log("witness ${if (ok) "ok" else "FAILED"} $detail")
+                log("witness ${if (ok) "ok" else "FAILED"} $detail domain=$domain")
             }
             val sessionId = dao.insertSession(
                 SessionEntity(
                     startedAt = System.currentTimeMillis(),
                     mode = state.mode.name,
-                    domain = state.settings.probeDomain,
+                    domain = domain,
                     total = targets.size,
                 )
             )
-            runScan(targets, sessionId, fresh = true)
+            runScan(targets, sessionId, domain)
         }
     }
 
-    fun resumeCheckpoint() {
-        viewModelScope.launch {
-            val raw = settingsStore.checkpoint() ?: return@launch
-            val lines = raw.lineSequence().toList()
-            if (lines.isEmpty()) return@launch
-            val header = lines.first().split('|')
-            val sessionId = header.getOrNull(0)?.toLongOrNull() ?: 0L
-            val modeName = header.getOrNull(1) ?: ScanMode.MEDIUM.name
-            _state.update {
-                it.copy(mode = runCatching { ScanMode.valueOf(modeName) }
-                    .getOrDefault(ScanMode.MEDIUM))
-            }
-            val targets = lines.drop(1).mapNotNull { line ->
-                val parts = line.split('|')
-                if (parts.size < 4) null else SampleTarget(
-                    parts[0], parts[1], parts[2], parts[3] == "1"
-                )
-            }
-            if (targets.isEmpty()) {
-                settingsStore.saveCheckpoint(null)
-                _state.update { it.copy(hasCheckpoint = false) }
-                return@launch
-            }
-            val existing = if (sessionId > 0) dao.results(sessionId).map { it.toProbe() }
-            else emptyList()
-            _state.update { it.copy(results = existing, done = existing.size) }
-            runScan(targets, sessionId, fresh = false)
-        }
-    }
-
-    private fun runScan(targets: List<SampleTarget>, sessionId: Long, fresh: Boolean) {
+    /** Opt-in neighbor discovery: rescan addresses around the best finds. */
+    fun scanNeighbors() {
         val state = _state.value
+        if (state.scanning || state.results.isEmpty()) return
+        val neighbors = LinkedHashSet<String>()
+        for (result in state.results.sortedByDescending { it.score }.take(10)) {
+            val parts = result.ip.split('.')
+            if (parts.size != 4) continue
+            val last = parts[3].toIntOrNull() ?: continue
+            for (delta in -8..8) {
+                if (delta == 0) continue
+                val value = last + delta
+                if (value in 1..254) {
+                    neighbors.add("${parts[0]}.${parts[1]}.${parts[2]}.$value")
+                }
+            }
+        }
+        if (neighbors.isEmpty()) return
+        _state.update {
+            it.copy(manualText = neighbors.joinToString("\n"), useManual = true)
+        }
+        log("neighbor scan targets=${neighbors.size}")
+        startScan()
+    }
+
+    private fun runScan(targets: List<SampleTarget>, sessionId: Long, domain: String) {
+        val state = _state.value
+        val mode = state.mode
+        val port = state.settings.scanPort
+        val path = state.settings.probePath
         currentSessionId = sessionId
         pauseRequested = false
-        remainingTargets = targets
         _state.update {
             it.copy(
                 scanning = true, paused = false, error = null,
-                total = it.done + targets.size,
-                results = if (fresh) emptyList() else it.results,
-                done = if (fresh) 0 else it.done,
-                concurrencyNow = state.mode.concurrency,
+                phase = ScanPhase.SWEEP,
+                total = targets.size, sweepDone = 0, sweepOpen = 0,
+                verifyDone = 0, verifyTotal = 0,
+                results = emptyList(), rejectedCounts = emptyMap(),
+                scanRatePerSec = 0, etaSeconds = null,
+                stage2Results = emptyMap(), stage2Done = 0, stage2Total = 0,
             )
         }
         ScanService.start(appContext, "0 / ${targets.size}")
-        log("scan started targets=${targets.size} mode=${state.mode.name}")
+        log("scan started targets=${targets.size} mode=${mode.name} port=$port domain=$domain")
         scanJob = viewModelScope.launch(Dispatchers.Default) {
-            val mode = _state.value.mode
-            val adaptive = AdaptiveConcurrency(mode.concurrency, 4, mode.maxConcurrency)
-            val index = AtomicInteger(0)
-            val batch = mutableListOf<ResultEntity>()
-            val pendingUi = mutableListOf<ProbeResult>()
+            val startedAt = System.nanoTime() / 1_000_000
+            var lastRateAt = startedAt
+            var lastRateDone = 0
             try {
-                coroutineScope {
-                    val workers = (0 until mode.maxConcurrency).map { workerId ->
-                        async {
-                            while (true) {
-                                while (pauseRequested) delay(250)
-                                if (workerId >= adaptive.current) {
-                                    if (index.get() >= targets.size) break
-                                    delay(150)
-                                    continue
-                                }
-                                val i = index.getAndIncrement()
-                                if (i >= targets.size) break
-                                val target = targets[i]
-                                var result = Stage1Probe.probe(
-                                    target,
-                                    _state.value.settings.probeDomain,
-                                    _state.value.settings.probePath,
-                                    mode,
-                                )
-                                var attempts = 1
-                                while (attempts <= mode.retries &&
-                                    result.grade == Grade.REJECTED &&
-                                    result.reason in RETRYABLE
-                                ) {
-                                    attempts++
-                                    result = Stage1Probe.probe(
-                                        target,
-                                        _state.value.settings.probeDomain,
-                                        _state.value.settings.probePath,
-                                        mode,
-                                    ).copy(attempts = attempts)
-                                }
-                                val timeout = result.reason in TIMEOUT_REASONS
-                                val newConcurrency =
-                                    adaptive.record(result.isCandidate, timeout)
-                                synchronized(batch) { batch.add(ResultEntity.from(sessionId, result)) }
-                                val flushUi = synchronized(pendingUi) {
-                                    pendingUi.add(result)
-                                    if (pendingUi.size >= 10) {
-                                        val items = pendingUi.toList()
-                                        pendingUi.clear()
-                                        items
-                                    } else emptyList()
-                                }
-                                if (flushUi.isNotEmpty()) {
-                                    _state.update { current ->
-                                        current.copy(
-                                            done = current.done + flushUi.size,
-                                            results = current.results + flushUi,
-                                            concurrencyNow = newConcurrency,
-                                        )
-                                    }
-                                    val doneNow = _state.value.done
-                                    ScanService.update(
-                                        appContext,
-                                        "$doneNow / ${_state.value.total} · " +
-                                            "${_state.value.candidates.size} candidates"
-                                    )
-                                    if (doneNow % 200 < 10) {
-                                        flushBatch(batch)
-                                        saveCheckpoint(targets, index.get(), sessionId)
-                                    }
-                                }
-                            }
+                // Phase 1: fast TCP sweep (+ timeout retries).
+                var pending = targets
+                val openTargets = LinkedHashMap<String, Pair<SampleTarget, Long?>>()
+                val rejected = HashMap<RejectReason, Int>()
+                var sweepBase = 0
+                for (attempt in 0..mode.tcpRetries) {
+                    if (pending.isEmpty()) break
+                    val timeout = mode.tcpTimeoutMs + attempt * 700L
+                    val outcomes = TcpSweep.sweep(
+                        pending, port, timeout, mode.tcpConcurrency,
+                        isPaused = { pauseRequested },
+                    ) { doneInPass, openInPass ->
+                        val now = System.nanoTime() / 1_000_000
+                        val doneTotal = sweepBase + doneInPass
+                        var rate = _state.value.scanRatePerSec
+                        var eta = _state.value.etaSeconds
+                        if (now - lastRateAt >= 1000) {
+                            rate = ((doneTotal - lastRateDone) * 1000 /
+                                (now - lastRateAt)).toInt()
+                            eta = if (rate > 0) {
+                                (targets.size - doneTotal).coerceAtLeast(0) / rate
+                            } else null
+                            lastRateAt = now; lastRateDone = doneTotal
                         }
-                    }
-                    workers.awaitAll()
-                }
-                synchronized(pendingUi) {
-                    if (pendingUi.isNotEmpty()) {
-                        val items = pendingUi.toList(); pendingUi.clear()
-                        _state.update { current ->
-                            current.copy(
-                                done = current.done + items.size,
-                                results = current.results + items,
+                        _state.update {
+                            it.copy(
+                                sweepDone = minOf(doneTotal, targets.size),
+                                sweepOpen = openTargets.size + openInPass,
+                                scanRatePerSec = rate, etaSeconds = eta,
                             )
                         }
                     }
+                    val retry = mutableListOf<SampleTarget>()
+                    for (outcome in outcomes) {
+                        when {
+                            outcome.open ->
+                                openTargets[outcome.target.ip] = outcome.target to outcome.tcpMs
+                            outcome.reason == RejectReason.TCP_TIMEOUT &&
+                                attempt < mode.tcpRetries -> retry.add(outcome.target)
+                            else -> rejected.merge(outcome.reason, 1, Int::plus)
+                        }
+                    }
+                    sweepBase += outcomes.size - retry.size
+                    pending = retry
+                    if (retry.isNotEmpty()) {
+                        log("sweep retry ${attempt + 1}: ${retry.size} timeouts")
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        sweepDone = targets.size,
+                        sweepOpen = openTargets.size,
+                        rejectedCounts = rejected.toMap(),
+                        phase = ScanPhase.VERIFY,
+                        verifyTotal = openTargets.size,
+                        etaSeconds = null,
+                    )
+                }
+                log("sweep done open=${openTargets.size}/${targets.size} " +
+                    "in ${(System.nanoTime() / 1_000_000 - startedAt) / 1000}s")
+
+                // Phase 2: full TLS+HTTP verification of the open IPs only.
+                val verifyList = openTargets.values.toList()
+                val verifyDone = AtomicInteger(0)
+                val found = mutableListOf<ProbeResult>()
+                val batch = mutableListOf<ResultEntity>()
+                coroutineScope {
+                    val semaphore = Semaphore(mode.verifyConcurrency)
+                    verifyList.map { (target, tcpMs) ->
+                        async {
+                            semaphore.withPermit {
+                                while (pauseRequested) delay(200)
+                                val result = Stage1Probe.probe(
+                                    target, domain, path, mode, port, tcpMs
+                                )
+                                val doneNow = verifyDone.incrementAndGet()
+                                synchronized(batch) {
+                                    batch.add(ResultEntity.from(sessionId, result))
+                                }
+                                if (result.isCandidate) {
+                                    val snapshot = synchronized(found) {
+                                        found.add(result)
+                                        found.sortedByDescending { it.score }
+                                    }
+                                    _state.update {
+                                        it.copy(results = snapshot, verifyDone = doneNow)
+                                    }
+                                } else {
+                                    synchronized(rejected) {
+                                        rejected.merge(result.reason, 1, Int::plus)
+                                    }
+                                    if (doneNow % 8 == 0 || doneNow == verifyList.size) {
+                                        _state.update {
+                                            it.copy(
+                                                verifyDone = doneNow,
+                                                rejectedCounts = synchronized(rejected) {
+                                                    rejected.toMap()
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                                if (doneNow % 25 == 0) {
+                                    ScanService.update(
+                                        appContext,
+                                        "$doneNow / ${verifyList.size} · " +
+                                            "${_state.value.results.size} candidates"
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
                 }
                 flushBatch(batch)
                 settingsStore.saveCheckpoint(null)
                 val finalState = _state.value
                 dao.updateSession(
-                    sessionId, finalState.done, finalState.candidates.size,
+                    sessionId, finalState.total, finalState.results.size,
                     "done", System.currentTimeMillis()
                 )
-                _state.update { it.copy(scanning = false, paused = false, hasCheckpoint = false) }
-                log("scan done done=${finalState.done} candidates=${finalState.candidates.size}")
+                _state.update {
+                    it.copy(
+                        scanning = false, paused = false, hasCheckpoint = false,
+                        phase = ScanPhase.DONE, verifyDone = verifyList.size,
+                        rejectedCounts = rejected.toMap(),
+                    )
+                }
+                val seconds = (System.nanoTime() / 1_000_000 - startedAt) / 1000
+                log("scan done candidates=${finalState.results.size} " +
+                    "rejected=${rejected.values.sum()} in ${seconds}s")
+                if (finalState.results.isEmpty()) {
+                    log("no candidates: check domain/port or try port 80 diagnostic")
+                }
             } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    synchronized(pendingUi) {
-                        if (pendingUi.isNotEmpty()) {
-                            val items = pendingUi.toList(); pendingUi.clear()
-                            _state.update { current ->
-                                current.copy(
-                                    done = current.done + items.size,
-                                    results = current.results + items,
-                                )
-                            }
-                        }
-                    }
-                    flushBatch(batch)
-                    saveCheckpoint(targets, index.get(), sessionId)
                     val current = _state.value
                     dao.updateSession(
-                        sessionId, current.done, current.candidates.size,
+                        sessionId, current.sweepDone, current.results.size,
                         "stopped", System.currentTimeMillis()
                     )
                     _state.update {
-                        it.copy(scanning = false, paused = false, hasCheckpoint = true)
+                        it.copy(scanning = false, paused = false, phase = ScanPhase.IDLE)
                     }
-                    log("scan stopped at ${current.done}/${current.total}, checkpoint saved")
+                    log("scan stopped sweep=${current.sweepDone}/${current.total} " +
+                        "candidates=${current.results.size}")
                 }
             } catch (e: Exception) {
-                _state.update { it.copy(scanning = false, error = e.message) }
+                _state.update {
+                    it.copy(scanning = false, phase = ScanPhase.IDLE, error = e.message)
+                }
                 log("scan error: ${e.message}")
             } finally {
                 ScanService.stop(appContext)
@@ -485,33 +560,6 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             val items = batch.toList(); batch.clear(); items
         }
         if (copy.isNotEmpty()) dao.insertResults(copy)
-    }
-
-    private suspend fun saveCheckpoint(
-        targets: List<SampleTarget>, nextIndex: Int, sessionId: Long,
-    ) {
-        val remaining = targets.drop(nextIndex.coerceIn(0, targets.size))
-        if (remaining.isEmpty()) {
-            settingsStore.saveCheckpoint(null)
-            return
-        }
-        val text = buildString {
-            append(sessionId).append('|').append(_state.value.mode.name).append('\n')
-            remaining.forEach { t ->
-                append(t.ip).append('|').append(t.cidr).append('|')
-                    .append(t.region).append('|').append(if (t.ipv6) "1" else "0")
-                    .append('\n')
-            }
-        }
-        // DataStore values must stay bounded; deep scans checkpoint the
-        // first slice and say so in the log instead of truncating silently.
-        if (text.length > 400_000) {
-            log("checkpoint too large (${remaining.size} left); saving first part only")
-            settingsStore.saveCheckpoint(text.take(400_000).substringBeforeLast('\n'))
-        } else {
-            settingsStore.saveCheckpoint(text)
-        }
-        _state.update { it.copy(hasCheckpoint = true) }
     }
 
     fun pauseScan(auto: Boolean = false) {
@@ -554,15 +602,21 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         val state = _state.value
         val config = state.parsedConfig ?: return
         if (state.stage2Running) return
-        val candidates = state.candidates.sortedByDescending { it.score }
+        val candidates = state.results.sortedByDescending { it.score }
         if (candidates.isEmpty()) {
             _state.update { it.copy(error = "no candidates") }; return
         }
-        _state.update { it.copy(stage2Running = true, stage2Results = emptyMap()) }
+        _state.update {
+            it.copy(
+                stage2Running = true, stage2Results = emptyMap(),
+                stage2Done = 0, stage2Total = candidates.size,
+            )
+        }
         log("stage2 started candidates=${candidates.size} config=${config.redacted()}")
         stage2Job = viewModelScope.launch(Dispatchers.Default) {
             try {
-                val semaphore = Semaphore(4)
+                val semaphore = Semaphore(state.settings.stage2Concurrency)
+                val done = AtomicInteger(0)
                 coroutineScope {
                     candidates.map { candidate ->
                         async {
@@ -570,8 +624,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                                 val result = Stage2Probe.probe(
                                     config, candidate.ip, state.settings.stage2Repeats
                                 )
+                                val doneNow = done.incrementAndGet()
                                 _state.update {
-                                    it.copy(stage2Results = it.stage2Results + (candidate.ip to result))
+                                    it.copy(
+                                        stage2Results = it.stage2Results + (candidate.ip to result),
+                                        stage2Done = doneNow,
+                                    )
                                 }
                                 log(
                                     "stage2 ${candidate.ip} ws=${result.wsUpgradeOk} " +
@@ -595,17 +653,57 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(stage2Running = false) }
     }
 
+    /** Real download+upload transfer through the tunnel for one proven IP. */
+    fun speedTest(ip: String) {
+        val state = _state.value
+        val config = state.parsedConfig ?: return
+        if (state.speedRunningIp != null) return
+        _state.update { it.copy(speedRunningIp = ip) }
+        log("speed test $ip size=${state.settings.speedSizeKb}KB/direction")
+        speedJob = viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val outcome = Stage2Probe.speedTest(config, ip, state.settings.speedSizeKb)
+                _state.update { current ->
+                    val existing = current.stage2Results[ip]
+                    if (existing == null) current.copy(speedRunningIp = null)
+                    else current.copy(
+                        speedRunningIp = null,
+                        stage2Results = current.stage2Results + (ip to existing.copy(
+                            downloadMbps = outcome.downloadMbps,
+                            uploadMbps = outcome.uploadMbps,
+                            speedError = outcome.error,
+                        )),
+                    )
+                }
+                log("speed $ip down=${outcome.downloadMbps} up=${outcome.uploadMbps} " +
+                    "err=${outcome.error}")
+            } catch (e: CancellationException) {
+                _state.update { it.copy(speedRunningIp = null) }
+            }
+        }
+    }
+
+    fun stopSpeedTest() {
+        speedJob?.cancel()
+        _state.update { it.copy(speedRunningIp = null) }
+    }
+
     // --- history ----------------------------------------------------------
     fun loadSession(sessionId: Long) {
         viewModelScope.launch {
             val results = dao.results(sessionId).map { it.toProbe() }
+                .filter { it.isCandidate }
+                .sortedByDescending { it.score }
             _state.update {
                 it.copy(
-                    results = results, done = results.size, total = results.size,
-                    stage2Results = emptyMap(),
+                    results = results, total = results.size,
+                    sweepDone = results.size, sweepOpen = results.size,
+                    verifyDone = results.size, verifyTotal = results.size,
+                    phase = ScanPhase.DONE, stage2Results = emptyMap(),
+                    stage2Done = 0, stage2Total = 0,
                 )
             }
-            log("loaded session $sessionId results=${results.size}")
+            log("loaded session $sessionId candidates=${results.size}")
         }
     }
 
@@ -618,21 +716,16 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearResults() {
         _state.update {
-            it.copy(results = emptyList(), done = 0, total = 0, stage2Results = emptyMap())
+            it.copy(
+                results = emptyList(), total = 0, sweepDone = 0, sweepOpen = 0,
+                verifyDone = 0, verifyTotal = 0, rejectedCounts = emptyMap(),
+                stage2Results = emptyMap(), phase = ScanPhase.IDLE,
+            )
         }
     }
 
     private fun log(message: String) {
         val line = "${System.currentTimeMillis()} $message"
         _state.update { it.copy(logs = (it.logs + line).takeLast(300)) }
-    }
-
-    companion object {
-        private val RETRYABLE = setOf(
-            RejectReason.TCP_TIMEOUT, RejectReason.HTTP_TIMEOUT, RejectReason.UNKNOWN
-        )
-        private val TIMEOUT_REASONS = setOf(
-            RejectReason.TCP_TIMEOUT, RejectReason.HTTP_TIMEOUT
-        )
     }
 }

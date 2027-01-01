@@ -198,3 +198,30 @@ class ExportTest {
         assertEquals("1.2.3.4\n", Export.txt(listOf(r)))
     }
 }
+
+class QualityAndModeTest {
+    @Test fun qualityBuckets() {
+        fun r(grade: Grade, score: Int) = ProbeResult(
+            ip = "1.2.3.4", cidr = "1.2.3.0/24", region = "GLOBAL",
+            ipv6 = false, grade = grade, score = score,
+        )
+        assertEquals(Quality.EXCELLENT, r(Grade.A, 92).quality())
+        assertEquals(Quality.GOOD, r(Grade.A, 70).quality())
+        assertEquals(Quality.USABLE, r(Grade.B, 55).quality())
+        assertEquals(Quality.WEAK, r(Grade.C, 35).quality())
+        assertEquals(Quality.REJECTED, r(Grade.REJECTED, 0).quality())
+    }
+
+    @Test fun fastModeIsActuallyFast() {
+        // The sweep must be far more parallel than verification, and the
+        // fast profile must not wait longer per dead IP than medium.
+        assertTrue(ScanMode.FAST.tcpConcurrency > ScanMode.MEDIUM.tcpConcurrency)
+        assertTrue(ScanMode.FAST.tcpTimeoutMs < ScanMode.MEDIUM.tcpTimeoutMs)
+        assertTrue(ScanMode.DEEP.tcpRetries >= 1)
+        assertTrue(ScanMode.MEDIUM.tcpRetries >= 1)
+        for (mode in ScanMode.entries) {
+            assertTrue(mode.tcpConcurrency > mode.verifyConcurrency)
+            assertTrue(mode.totalBudget > 0)
+        }
+    }
+}

@@ -15,6 +15,8 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import io.github.abolfazlmsr.cloudfrontscanner.core.Grade
 import io.github.abolfazlmsr.cloudfrontscanner.core.ProbeResult
 import io.github.abolfazlmsr.cloudfrontscanner.core.RangesParser
@@ -41,6 +43,15 @@ data class AppSettings(
     val probeDomain: String = DEFAULT_DOMAIN,
     val probePath: String = DEFAULT_PATH,
     val seed: Long = 42L,
+    /** CloudFront viewer port: 443 (TLS) or 80 (plain diagnostic). */
+    val scanPort: Int = 443,
+    /** 0 = use the mode budget; otherwise the user's scan count. */
+    val scanCount: Int = 0,
+    /** v4 | v6 | both — which families the range selection feeds. */
+    val ipFamily: String = "v4",
+    val stage2Concurrency: Int = 4,
+    /** Speed-test transfer size per direction, KB. */
+    val speedSizeKb: Int = 1024,
 ) {
     companion object {
         const val DEFAULT_DOMAIN = "d7uri8nf7uskq.cloudfront.net"
@@ -61,6 +72,11 @@ class SettingsStore(private val context: Context) {
         val rangesEtag = stringPreferencesKey("ranges_etag")
         val rangesFetchedAt = longPreferencesKey("ranges_fetched_at")
         val checkpoint = stringPreferencesKey("checkpoint")
+        val scanPort = longPreferencesKey("scan_port")
+        val scanCount = longPreferencesKey("scan_count")
+        val ipFamily = stringPreferencesKey("ip_family")
+        val stage2Concurrency = longPreferencesKey("stage2_concurrency")
+        val speedSizeKb = longPreferencesKey("speed_size_kb")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -73,6 +89,11 @@ class SettingsStore(private val context: Context) {
             probeDomain = prefs[Keys.domain] ?: AppSettings.DEFAULT_DOMAIN,
             probePath = prefs[Keys.path] ?: AppSettings.DEFAULT_PATH,
             seed = prefs[Keys.seed] ?: 42L,
+            scanPort = (prefs[Keys.scanPort] ?: 443L).toInt().let { if (it == 80) 80 else 443 },
+            scanCount = (prefs[Keys.scanCount] ?: 0L).toInt().coerceIn(0, 50_000),
+            ipFamily = prefs[Keys.ipFamily]?.takeIf { it in setOf("v4", "v6", "both") } ?: "v4",
+            stage2Concurrency = (prefs[Keys.stage2Concurrency] ?: 4L).toInt().coerceIn(1, 16),
+            speedSizeKb = (prefs[Keys.speedSizeKb] ?: 1024L).toInt().coerceIn(64, 10_240),
         )
     }
 
@@ -88,6 +109,11 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.domain] = next.probeDomain
             prefs[Keys.path] = next.probePath
             prefs[Keys.seed] = next.seed
+            prefs[Keys.scanPort] = next.scanPort.toLong()
+            prefs[Keys.scanCount] = next.scanCount.toLong()
+            prefs[Keys.ipFamily] = next.ipFamily
+            prefs[Keys.stage2Concurrency] = next.stage2Concurrency.toLong()
+            prefs[Keys.speedSizeKb] = next.speedSizeKb.toLong()
         }
     }
 
@@ -234,13 +260,14 @@ data class ResultEntity(
     val score: Int,
     val attempts: Int,
     val checkedAt: Long,
+    val port: Int = 443,
 ) {
     fun toProbe(): ProbeResult = ProbeResult(
         ip, cidr, region, ipv6, tcpMs, tlsMs, ttfbMs, totalMs, httpStatus,
         cfPop, cfId, via, server, xCache, alpn, tlsVersion,
         runCatching { Grade.valueOf(grade) }.getOrDefault(Grade.REJECTED),
         runCatching { RejectReason.valueOf(reason) }.getOrDefault(RejectReason.UNKNOWN),
-        score, attempts, checkedAt,
+        score, attempts, checkedAt, port,
     )
 
     companion object {
@@ -278,7 +305,7 @@ interface ScanDao {
     suspend fun deleteSession(sessionId: Long)
 }
 
-@Database(entities = [SessionEntity::class, ResultEntity::class], version = 1, exportSchema = false)
+@Database(entities = [SessionEntity::class, ResultEntity::class], version = 2, exportSchema = false)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -289,5 +316,12 @@ abstract class ScanDatabase : RoomDatabase() {
                 context.applicationContext, ScanDatabase::class.java, "scans.db"
             ).build().also { instance = it }
         }
+    }
+}
+
+
+private val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE results ADD COLUMN port INTEGER NOT NULL DEFAULT 443")
     }
 }

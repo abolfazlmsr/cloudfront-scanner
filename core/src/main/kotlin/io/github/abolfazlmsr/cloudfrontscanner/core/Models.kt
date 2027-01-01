@@ -23,7 +23,6 @@ data class RangesSnapshot(
 }
 
 enum class Grade { A, B, C, REJECTED }
-
 enum class RejectReason {
     NONE, TCP_TIMEOUT, TCP_REFUSED, TCP_ERROR, TLS_HANDSHAKE, TLS_CERTIFICATE,
     TLS_HOSTNAME, HTTP_TIMEOUT, HTTP_ERROR, NOT_CLOUDFRONT, HTTP_STATUS,
@@ -56,26 +55,38 @@ data class ProbeResult(
     val score: Int = 0,
     val attempts: Int = 1,
     val checkedAtMillis: Long = 0L,
+    val port: Int = 443,
 ) {
     /** A stage-2 candidate is not a "clean" IP; only stage 2 can prove that. */
     val isCandidate: Boolean get() = grade != Grade.REJECTED
 }
 
+/**
+ * Stage-1 profiles. The scan is two-phase: a very fast non-blocking TCP
+ * sweep (hundreds of sockets in flight from one selector thread) and then
+ * a full TLS+HTTP verification only for the IPs whose port answered.
+ * That is why "fast" is actually fast: dead/filtered IPs cost one short
+ * TCP timeout shared by hundreds of parallel probes, not a full HTTPS
+ * request each. Timeout retries protect against false negatives.
+ */
 enum class ScanMode(
     val totalBudget: Int,
-    val concurrency: Int,
-    val maxConcurrency: Int,
+    /** Parallel TCP connects in the sweep phase. */
+    val tcpConcurrency: Int,
+    /** Parallel full TLS+HTTP verifications. */
+    val verifyConcurrency: Int,
     val perRangeCap: Int,
     val tcpTimeoutMs: Long,
     val tlsTimeoutMs: Long,
     val httpTimeoutMs: Long,
     val overallTimeoutMs: Long,
-    val retries: Int,
+    /** Extra sweep passes over TCP timeouts (false-negative guard). */
+    val tcpRetries: Int,
 ) {
-    CALM(500, 16, 24, 4, 2_500, 3_500, 4_000, 9_000, 0),
-    MEDIUM(2_000, 48, 64, 8, 2_000, 3_000, 3_500, 8_000, 0),
-    FAST(6_000, 96, 128, 16, 1_500, 2_500, 3_000, 6_500, 0),
-    DEEP(20_000, 128, 160, 64, 3_000, 4_000, 5_000, 12_000, 1),
+    CALM(500, 96, 12, 4, 2_500, 3_500, 4_000, 9_000, 1),
+    MEDIUM(2_000, 256, 24, 8, 1_400, 3_000, 3_500, 8_000, 1),
+    FAST(6_000, 512, 40, 16, 900, 2_500, 3_000, 6_500, 0),
+    DEEP(20_000, 384, 32, 64, 2_000, 4_000, 5_000, 12_000, 2),
 }
 
 data class Stage2Stats(
@@ -96,7 +107,23 @@ data class Stage2Result(
     val stats: Stage2Stats,
     val lastError: String? = null,
     val checkedAtMillis: Long = 0L,
+    /** Real download throughput through the tunnel, Mbit/s. */
+    val downloadMbps: Double? = null,
+    /** Real upload throughput through the tunnel, Mbit/s. */
+    val uploadMbps: Double? = null,
+    val speedError: String? = null,
 ) {
     /** Only a real tunnel round-trip counts as proven. */
     val proven: Boolean get() = tunnelOk && stats.successes > 0
+}
+
+/** Human quality bucket shown instead of a bare A/B/C letter. */
+enum class Quality { EXCELLENT, GOOD, USABLE, WEAK, REJECTED }
+
+fun ProbeResult.quality(): Quality = when {
+    grade == Grade.REJECTED -> Quality.REJECTED
+    grade == Grade.A && score >= 85 -> Quality.EXCELLENT
+    grade == Grade.A || (grade == Grade.B && score >= 70) -> Quality.GOOD
+    grade == Grade.B || score >= 45 -> Quality.USABLE
+    else -> Quality.WEAK
 }
