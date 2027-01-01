@@ -332,7 +332,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _state.update { it.copy(scanning = true, error = null) }
         viewModelScope.launch {
             if (state.settings.witnessEnabled) {
-                val (ok, detail) = Stage1Probe.witness(domain, state.settings.probePath)
+                val (ok, detail) = Stage1Probe.witness(domain, if (config != null) "/" else state.settings.probePath)
                 _state.update { it.copy(witness = "${if (ok) "ok" else "fail"}:$detail") }
                 log("witness ${if (ok) "ok" else "FAILED"} $detail domain=$domain")
             }
@@ -377,7 +377,9 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         val state = _state.value
         val mode = state.mode
         val port = state.settings.scanPort
-        val path = state.settings.probePath
+        val path = if (state.parsedConfig != null &&
+            domain == state.parsedConfig.effectiveSni
+        ) "/" else state.settings.probePath
         currentSessionId = sessionId
         pauseRequested = false
         _state.update {

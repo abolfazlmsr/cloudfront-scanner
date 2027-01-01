@@ -1761,10 +1761,14 @@ private fun SettingsTab(state: UiState, s: Strings, vm: ScannerViewModel, dark: 
                         )
                     }
                 }
+                var seedText by remember(state.settings.seed) {
+                    mutableStateOf(state.settings.seed.toString())
+                }
                 OutlinedTextField(
-                    value = state.settings.seed.toString(),
+                    value = seedText,
                     onValueChange = { value ->
-                        value.toLongOrNull()?.let { seed ->
+                        seedText = value.filter { it.isDigit() || it == '-' }
+                        seedText.toLongOrNull()?.let { seed ->
                             vm.updateSettings { it.copy(seed = seed) }
                         }
                     },
