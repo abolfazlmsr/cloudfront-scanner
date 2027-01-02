@@ -6,7 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.widget.Toast
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -295,6 +300,7 @@ private fun MainScaffold(state: UiState, vm: ScannerActions, initialTab: Int) {
                                         Box(
                                             Modifier
                                                 .align(Alignment.TopEnd)
+                                                .padding(start = 14.dp)
                                                 .clip(CircleShape)
                                                 .background(palette.amber)
                                                 .padding(horizontal = 5.dp, vertical = 1.dp)
@@ -757,7 +763,7 @@ private fun HeroCard(state: UiState, s: Strings) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(168.dp)) {
+                Canvas(Modifier.size(152.dp)) {
                     val stroke = 14.dp.toPx()
                     val inset = stroke / 2
                     drawArc(
@@ -894,7 +900,12 @@ private fun ModeCard(state: UiState, s: Strings, vm: ScannerActions) {
             SelectorRow(
                 label = s.scanCount,
                 options = listOf(
-                    0 to "${fmt(state.mode.totalBudget)} (${s.modeMedium})",
+                    0 to "${fmt(state.mode.totalBudget)} (" + when (state.mode) {
+                        ScanMode.CALM -> s.modeCalm
+                        ScanMode.MEDIUM -> s.modeMedium
+                        ScanMode.FAST -> s.modeFast
+                        ScanMode.DEEP -> s.modeDeep
+                    } + ")",
                     500 to "500",
                     1000 to "1,000",
                     2000 to "2,000",
@@ -918,7 +929,7 @@ private fun ModeCard(state: UiState, s: Strings, vm: ScannerActions) {
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                "${fmt(state.selectedRanges.size)} ${s.ranges} ${s.selected}" +
+                "${fmt(state.selectedRanges.size)} ${s.rangesSelected}" +
                     if (state.useManual) " · ${s.manualSource}" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.muted,
@@ -2289,7 +2300,7 @@ private fun SwitchRow(
             checked = checked,
             onCheckedChange = onChecked,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color(0xFF04211C),
+                checkedThumbColor = Color.White,
                 checkedTrackColor = palette.teal,
                 uncheckedThumbColor = palette.muted,
                 uncheckedTrackColor = palette.surface2,
@@ -2304,8 +2315,25 @@ private fun SwitchRow(
 internal fun ScannerPreview(state: UiState, dark: Boolean, tab: Int) {
     val fake = remember { FakeActions() }
     ScannerTheme(state = state, dark = dark) {
-        MainScaffold(state, fake, initialTab = tab)
+        CompositionLocalProvider(
+            LocalActivityResultRegistryOwner provides PreviewRegistryOwner,
+        ) {
+            MainScaffold(state, fake, initialTab = tab)
+        }
     }
+}
+
+private object PreviewRegistryOwner : ActivityResultRegistryOwner {
+    override val activityResultRegistry: ActivityResultRegistry =
+        object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+            }
+        }
 }
 
 private class FakeActions : ScannerActions {

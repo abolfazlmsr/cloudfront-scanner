@@ -55,7 +55,7 @@ data class Strings(
     val clearResults: String, val delete: String,
     val appearance: String, val scanSettings: String, val testSettings: String,
     val rangesSource: String, val manualSource: String,
-    val candidateNote: String, val version: String,
+    val candidateNote: String, val version: String, val rangesSelected: String,
 )
 
 val FaStrings = Strings(
@@ -133,7 +133,7 @@ val FaStrings = Strings(
     appearance = "ظاهر", scanSettings = "اسکن", testSettings = "تست واقعی و سرعت",
     rangesSource = "رنج‌های رسمی", manualSource = "لیست دستی",
     candidateNote = "کاندید مرحله اول «تمیز نهایی» نیست؛ تست واقعی با کانفیگ خودت آن را ثابت می‌کند.",
-    version = "نسخه",
+    version = "نسخه", rangesSelected = "رنج انتخاب‌شده",
 )
 
 val EnStrings = Strings(
@@ -211,5 +211,5 @@ val EnStrings = Strings(
     appearance = "Appearance", scanSettings = "Scan", testSettings = "Real test & speed",
     rangesSource = "Official ranges", manualSource = "Manual list",
     candidateNote = "A stage-1 candidate is not proven clean; the real test with your config proves it.",
-    version = "Version",
+    version = "Version", rangesSelected = "ranges selected",
 )
