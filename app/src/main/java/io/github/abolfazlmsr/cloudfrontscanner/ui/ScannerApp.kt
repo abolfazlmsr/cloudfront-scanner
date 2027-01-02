@@ -1674,14 +1674,14 @@ private fun Stage2Block(
         }
         if (stage2.lastError != null && !stage2.proven) {
             Text(
-                stage2.lastError,
+                stage2.lastError ?: "",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.red,
             )
         }
         if (stage2.speedError != null) {
             Text(
-                stage2.speedError,
+                stage2.speedError ?: "",
                 style = MaterialTheme.typography.bodySmall,
                 color = palette.red,
             )

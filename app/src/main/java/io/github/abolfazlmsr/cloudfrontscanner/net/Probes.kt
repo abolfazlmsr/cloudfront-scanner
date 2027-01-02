@@ -683,7 +683,7 @@ private class TunnelSession(
             }
             if (firstByteAt == 0L && queue.size > 0) firstByteAt = System.nanoTime()
         }
-        val lines = headerText.split("\r\n")
+        val lines = (headerText ?: "").split("\r\n")
         val status = Regex("""HTTP/1\.[01] (\d{3})""").find(lines.firstOrNull() ?: "")
             ?.groupValues?.get(1)?.toIntOrNull()
         val headers = lines.drop(1).mapNotNull { line ->
