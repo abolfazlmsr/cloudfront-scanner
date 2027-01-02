@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -300,7 +301,7 @@ private fun MainScaffold(state: UiState, vm: ScannerActions, initialTab: Int) {
                                         Box(
                                             Modifier
                                                 .align(Alignment.TopEnd)
-                                                .padding(start = 14.dp)
+                                                .offset(x = 10.dp, y = (-5).dp)
                                                 .clip(CircleShape)
                                                 .background(palette.amber)
                                                 .padding(horizontal = 5.dp, vertical = 1.dp)
@@ -867,7 +868,7 @@ private fun HeroStat(label: String, value: String, modifier: Modifier = Modifier
             color = palette.text,
             maxLines = 1,
         )
-        Text(label, style = MaterialTheme.typography.bodySmall, color = palette.muted)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = palette.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1096,6 +1097,7 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
         ) {
             item {
                 CardBox(Modifier.fillMaxWidth()) {
+                  Column {
                     Row(Modifier.fillMaxWidth()) {
                         HeroStat(s.found, fmt(state.results.size), Modifier.weight(1f))
                         HeroStat(
@@ -1129,18 +1131,21 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
                             color = palette.muted,
                         )
                     }
+                  }
                 }
             }
             item { Stage2Card(state, s, vm) }
             item {
+              Column {
                 Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(
-                        Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState()),
+                        Modifier,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val filters = listOf(
@@ -1171,6 +1176,12 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
                             }
                         }
                     }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
                     var sortOpen by remember { mutableStateOf(false) }
                     Box {
                         TextButton(onClick = { sortOpen = true }) {
@@ -1265,6 +1276,7 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
                         }
                     }
                 }
+              }
             }
             itemsIndexed(filtered, key = { _, r -> r.ip }) { index, result ->
                 ResultCard(
@@ -1531,11 +1543,13 @@ private fun ResultCard(
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        result.pingMs?.let { "$it ms" } ?: "—",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.teal,
-                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Text(
+                            result.pingMs?.let { "$it ms" } ?: "—",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.teal,
+                        )
+                    }
                     Text(s.ping, style = MaterialTheme.typography.bodySmall, color = palette.muted)
                 }
             }
@@ -1628,11 +1642,13 @@ private fun Stage2Block(
                 modifier = Modifier.weight(1f),
             )
             if (stage2.stats.medianMs != null) {
-                Text(
-                    "${stage2.stats.medianMs} ms",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = palette.text,
-                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        "${stage2.stats.medianMs} ms",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = palette.text,
+                    )
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
