@@ -287,3 +287,68 @@ class ProxyConfigRoundTripTest {
         assertTrue(config.withIp("[2600:9000::1]").toShareLink().contains("@[2600:9000::1]:443"))
     }
 }
+
+class V2SamplingTest {
+    @Test fun bothFamiliesSplitBudget() {
+        // v1.x bug: IPv6 size weights swallowed a "both" scan whole.
+        val ranges = (0 until 20).map {
+            IpRange("23.228.$it.0/24", "GLOBAL", "GLOBAL", false)
+        } + (0 until 20).map {
+            IpRange("2600:9000:${it.toString(16)}::/48", "GLOBAL", "GLOBAL", true)
+        }
+        val out = Sampler.sample(ranges, totalBudget = 1000, perRangeCap = 200, seed = 5)
+        val v6 = out.count { it.ipv6 }
+        assertEquals(1000, out.size)
+        assertTrue("v6=$v6", v6 in 200..400)
+        assertTrue(out.count { !it.ipv6 } in 600..800)
+    }
+
+    @Test fun topUpReachesRequestedCount() {
+        // Overlapping ranges dedupe; the scan must still reach the count.
+        val ranges = listOf(
+            IpRange("23.228.249.0/24", "GLOBAL", "GLOBAL", false),
+            IpRange("23.228.249.0/25", "GLOBAL", "GLOBAL", false),
+            IpRange("23.228.249.128/25", "GLOBAL", "GLOBAL", false),
+        )
+        val out = Sampler.sample(ranges, totalBudget = 120, perRangeCap = 120, seed = 9)
+        assertEquals(120, out.size)
+        assertEquals(120, out.map { it.ip }.toSet().size)
+    }
+
+    @Test fun neighborsStayInBlockAndExcludeScanned() {
+        val hit = ProbeResult(
+            ip = "23.228.249.10", cidr = "23.228.249.0/24", region = "GLOBAL",
+            ipv6 = false, grade = Grade.A, score = 90,
+        )
+        val out = Sampler.neighbors(
+            listOf(hit), alreadyScanned = setOf("23.228.249.10", "23.228.249.11"),
+            cap = 10,
+        )
+        assertEquals(10, out.size)
+        assertTrue(out.none { it.ip == "23.228.249.10" || it.ip == "23.228.249.11" })
+        assertTrue(out.all { it.ip.startsWith("23.228.249.") })
+        assertTrue(out.any { it.ip == "23.228.249.9" })
+    }
+
+    @Test fun gradeCNeverReadsGood() {
+        val r = ProbeResult(
+            ip = "1.2.3.4", cidr = "1.2.3.0/24", region = "GLOBAL", ipv6 = false,
+            grade = Grade.C, score = 60, pingMs = 40,
+        )
+        assertEquals(Quality.USABLE, r.quality())
+        val unstable = Scoring.rescore(
+            r.copy(grade = Grade.A, pingJitterMs = 200, pingLossPercent = 25)
+        )
+        val stable = Scoring.rescore(r.copy(grade = Grade.A))
+        assertTrue(unstable.score < stable.score)
+    }
+
+    @Test fun modesArePacedForMobileNetworks() {
+        for (mode in ScanMode.entries) {
+            assertTrue(mode.launchesPerSecond in 50..600)
+            assertTrue(mode.tcpConcurrency <= 128)
+        }
+        assertTrue(ScanMode.CALM.launchesPerSecond < ScanMode.FAST.launchesPerSecond)
+        assertTrue(ScanMode.MEDIUM.verifyRetries >= 1)
+    }
+}

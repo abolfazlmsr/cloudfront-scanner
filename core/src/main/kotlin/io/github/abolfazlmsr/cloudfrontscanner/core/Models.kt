@@ -60,6 +60,11 @@ data class ProbeResult(
      *  concurrency, measured after verification. This is the number
      *  shown to the user; totalMs (TCP+TLS+TTFB under load) is not. */
     val pingMs: Long? = null,
+    /** Spread of the ping samples (max-min), and failed-sample percent. */
+    val pingJitterMs: Long? = null,
+    val pingLossPercent: Int = 0,
+    /** True when found by neighbour expansion around a verified hit. */
+    val neighbor: Boolean = false,
 ) {
     /** A stage-2 candidate is not a "clean" IP; only stage 2 can prove that. */
     val isCandidate: Boolean get() = grade != Grade.REJECTED
@@ -75,11 +80,17 @@ data class ProbeResult(
  */
 enum class ScanMode(
     val totalBudget: Int,
-    /** Parallel TCP connects in the sweep phase. */
+    /** Parallel TCP connects in the sweep phase. Kept moderate on
+     *  purpose: Iran mobile networks police SYN bursts, and hundreds of
+     *  simultaneous connects manufacture timeouts that look like dead
+     *  IPs (the v1.x "doesn't scan properly" failure). */
     val tcpConcurrency: Int,
-    /** Parallel full TLS+HTTP verifications. Kept low on purpose:
-     *  dozens of parallel TLS handshakes on a phone radio inflate every
-     *  measured latency and make all results look equally bad. */
+    /** New connects launched per second (pacing). Spreading launches
+     *  keeps the carrier NAT / DPI from dropping SYNs in bursts. */
+    val launchesPerSecond: Int,
+    /** Parallel full TLS+HTTP verifications. Low on purpose: dozens of
+     *  parallel TLS handshakes on a phone radio inflate every measured
+     *  latency and make all results look equally bad. */
     val verifyConcurrency: Int,
     val perRangeCap: Int,
     val tcpTimeoutMs: Long,
@@ -88,15 +99,18 @@ enum class ScanMode(
     val overallTimeoutMs: Long,
     /** Extra sweep passes over TCP timeouts (false-negative guard). */
     val tcpRetries: Int,
+    /** One low-concurrency retry for TLS/HTTP failures before an open
+     *  IP is rejected: a DPI reset is not proof the IP is dead. */
+    val verifyRetries: Int,
     /** Targets processed per chunk: sweep -> verify -> ping, then the
-     *  next chunk. Progress is one monotonic counter over the fixed
-     *  total; results stream in from the first chunk. */
+     *  next chunk. Progress is one monotonic resolved counter over the
+     *  fixed total; results stream in from the first chunk. */
     val chunkSize: Int,
 ) {
-    CALM(500, 64, 6, 4, 2_500, 3_500, 4_000, 9_000, 1, 125),
-    MEDIUM(2_000, 128, 8, 8, 1_400, 3_000, 3_500, 8_000, 1, 250),
-    FAST(6_000, 256, 12, 16, 900, 2_500, 3_000, 6_500, 0, 500),
-    DEEP(20_000, 192, 10, 64, 2_000, 4_000, 5_000, 12_000, 2, 500),
+    CALM(500, 32, 90, 4, 6, 2_600, 3_500, 4_000, 9_500, 1, 1, 125),
+    MEDIUM(2_000, 64, 220, 6, 10, 1_700, 3_000, 3_500, 8_500, 1, 1, 250),
+    FAST(6_000, 128, 520, 10, 20, 1_100, 2_500, 3_000, 7_000, 0, 0, 500),
+    DEEP(20_000, 96, 320, 8, 80, 2_200, 4_000, 5_000, 12_000, 2, 1, 500),
 }
 
 data class Stage2Stats(
@@ -125,8 +139,13 @@ data class Stage2Result(
     /** Real bytes that travelled through the tunnel during the test. */
     val bytesIn: Long = 0,
     val bytesOut: Long = 0,
-    /** Every successful round-trip, so the user sees real samples. */
+    /** Every successful in-tunnel round-trip (request -> response on one
+     *  session), so the user sees real samples. The TLS/WebSocket
+     *  handshake is NOT folded into these; see [connectMs]. */
     val samplesMs: List<Long> = emptyList(),
+    /** Time to open the TLS+WebSocket session to this IP, separate from
+     *  the tunnel round-trips above. */
+    val connectMs: Long? = null,
 ) {
     /** Only a real tunnel round-trip counts as proven. */
     val proven: Boolean get() = tunnelOk && stats.successes > 0
@@ -137,7 +156,11 @@ enum class Quality { EXCELLENT, GOOD, USABLE, WEAK, REJECTED }
 
 fun ProbeResult.quality(): Quality = when {
     grade == Grade.REJECTED -> Quality.REJECTED
-    grade == Grade.A && score >= 88 -> Quality.EXCELLENT
+    // A 403/404 answer (grade C) is only ever a candidate for the real
+    // config test; it must never read as "good" on ping alone.
+    grade == Grade.C -> if (score >= 45) Quality.USABLE else Quality.WEAK
+    grade == Grade.B -> if (score >= 65) Quality.GOOD else Quality.USABLE
+    score >= 88 -> Quality.EXCELLENT
     score >= 72 -> Quality.GOOD
     score >= 50 -> Quality.USABLE
     else -> Quality.WEAK

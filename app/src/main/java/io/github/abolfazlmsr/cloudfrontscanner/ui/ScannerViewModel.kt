@@ -50,7 +50,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
 
-enum class ScanPhase { IDLE, SWEEP, VERIFY, DONE }
+enum class ScanPhase { IDLE, SWEEP, VERIFY, NEIGHBOR, DONE }
 
 data class UiState(
     val settings: AppSettings = AppSettings(),
@@ -72,6 +72,15 @@ data class UiState(
     /** Verification progress (TLS+HTTP phase). */
     val verifyDone: Int = 0,
     val verifyTotal: Int = 0,
+    /** Targets fully resolved (rejected or verified). This is the one
+     *  headline counter: it only ever moves forward, at the speed work
+     *  actually completes — unlike the sweep counter, which raced ahead
+     *  and then stalled during TLS verification in v1.x. */
+    val resolvedDone: Int = 0,
+    /** Neighbour-expansion phase counters (separate bar, own total). */
+    val neighborDone: Int = 0,
+    val neighborTotal: Int = 0,
+    val elapsedSeconds: Int = 0,
     /** Candidates only — rejected IPs are counted, not listed. */
     val results: List<ProbeResult> = emptyList(),
     val rejectedCounts: Map<RejectReason, Int> = emptyMap(),
@@ -99,7 +108,7 @@ data class UiState(
     val error: String? = null,
 ) {
     val candidates: List<ProbeResult> get() = results
-    val done: Int get() = sweepDone
+    val done: Int get() = resolvedDone
     val gradeA: Int get() = results.count { it.grade == Grade.A }
     val gradeB: Int get() = results.count { it.grade == Grade.B }
     val gradeC: Int get() = results.count { it.grade == Grade.C }
@@ -109,7 +118,7 @@ data class UiState(
         get() = when {
             total == 0 -> 0f
             phase == ScanPhase.DONE -> 1f
-            else -> (sweepDone.toFloat() / total).coerceIn(0f, 1f)
+            else -> (resolvedDone.toFloat() / total).coerceIn(0f, 1f)
         }
 }
 
@@ -366,10 +375,25 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         if (!ProxyConfig.isValidHostname(domain)) {
             _state.update { it.copy(error = "invalid probe domain") }; return
         }
-        _state.update { it.copy(scanning = true, error = null) }
+        beginScan(targets, domain, autoNeighbor = state.settings.neighborAuto && !state.useManual)
+    }
+
+    private fun beginScan(
+        targets: List<SampleTarget>,
+        domain: String,
+        autoNeighbor: Boolean,
+        neighborOnly: Boolean = false,
+    ) {
+        val state = _state.value
+        stage2Job?.cancel()
+        speedJob?.cancel()
+        _state.update { it.copy(scanning = true, error = null, speedRunningIp = null) }
         viewModelScope.launch {
             if (state.settings.witnessEnabled) {
-                val (ok, detail) = Stage1Probe.witness(domain, if (config != null) "/" else state.settings.probePath)
+                val config = state.parsedConfig
+                val (ok, detail) = Stage1Probe.witness(
+                    domain, if (config != null) "/" else state.settings.probePath
+                )
                 _state.update { it.copy(witness = "${if (ok) "ok" else "fail"}:$detail") }
                 log("witness ${if (ok) "ok" else "FAILED"} $detail domain=$domain")
             }
@@ -381,44 +405,43 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                     total = targets.size,
                 )
             )
-            runScan(targets, sessionId, domain)
+            runScan(targets, sessionId, domain, autoNeighbor, neighborOnly)
         }
     }
 
-    /** Opt-in neighbor discovery: rescan addresses around the best finds. */
+    /** Manual neighbour discovery around the best current finds. */
     override fun scanNeighbors() {
         val state = _state.value
         if (state.scanning || state.results.isEmpty()) return
-        val neighbors = LinkedHashSet<String>()
-        for (result in state.results.sortedByDescending { it.score }.take(10)) {
-            val parts = result.ip.split('.')
-            if (parts.size != 4) continue
-            val last = parts[3].toIntOrNull() ?: continue
-            for (delta in -8..8) {
-                if (delta == 0) continue
-                val value = last + delta
-                if (value in 1..254) {
-                    neighbors.add("${parts[0]}.${parts[1]}.${parts[2]}.$value")
-                }
-            }
-        }
-        if (neighbors.isEmpty()) return
-        _state.update {
-            it.copy(manualText = neighbors.joinToString("\n"), useManual = true)
-        }
-        log("neighbor scan targets=${neighbors.size}")
-        startScan()
+        val targets = Sampler.neighbors(
+            hits = state.results,
+            alreadyScanned = state.results.map { it.ip }.toSet(),
+            cap = 400,
+        )
+        if (targets.isEmpty()) return
+        val config = state.parsedConfig
+        val domain = config?.effectiveSni?.takeIf { ProxyConfig.isValidHostname(it) }
+            ?: state.settings.probeDomain
+        log("neighbor scan targets=${targets.size}")
+        beginScan(targets, domain, autoNeighbor = false, neighborOnly = true)
     }
 
     /**
-     * Single-pass chunked pipeline, like the scanners users trust:
-     * the total is fixed up front, each chunk goes sweep -> verify ->
-     * ping, results stream in from the first chunk, and the checked
-     * counter only ever increases (retries inside a chunk never move
-     * it backward — the old two-phase design reset it on every retry
-     * pass, which looked like the scan jumping back to the start).
+     * Single-pass chunked pipeline: the total is fixed up front, each
+     * chunk goes sweep -> verify -> ping, results stream in from the
+     * first chunk. The headline counter is *resolved* targets (finally
+     * rejected or verified), so it moves at the speed work completes and
+     * never jumps or stalls the way the v1.x sweep counter did.
+     * After the main pass, neighbour expansion probes addresses around
+     * verified hits as its own labelled phase with its own counter.
      */
-    private fun runScan(targets: List<SampleTarget>, sessionId: Long, domain: String) {
+    private fun runScan(
+        targets: List<SampleTarget>,
+        sessionId: Long,
+        domain: String,
+        autoNeighbor: Boolean,
+        neighborOnly: Boolean,
+    ) {
         val state = _state.value
         val mode = state.mode
         val path = if (state.parsedConfig != null &&
@@ -429,9 +452,12 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _state.update {
             it.copy(
                 scanning = true, paused = false, error = null,
-                phase = ScanPhase.SWEEP,
+                phase = if (neighborOnly) ScanPhase.NEIGHBOR else ScanPhase.SWEEP,
                 total = targets.size, sweepDone = 0, sweepOpen = 0,
                 verifyDone = 0, verifyTotal = 0, retrying = 0,
+                resolvedDone = 0, neighborDone = 0,
+                neighborTotal = if (neighborOnly) targets.size else 0,
+                elapsedSeconds = 0,
                 results = emptyList(), rejectedCounts = emptyMap(),
                 scanRatePerSec = 0, etaSeconds = null,
                 stage2Results = emptyMap(), stage2Done = 0, stage2Total = 0,
@@ -441,19 +467,49 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         log("scan started targets=${targets.size} mode=${mode.name} domain=$domain")
         scanJob = viewModelScope.launch(Dispatchers.Default) {
             val startedAt = System.nanoTime() / 1_000_000
-            var lastRateAt = startedAt
-            var lastRateDone = 0
             val found = mutableListOf<ProbeResult>()
             val rejected = HashMap<RejectReason, Int>()
+            val scannedIps = HashSet<String>()
             var openTotal = 0
-            var checkedBase = 0
-            try {
-                for (chunk in targets.chunked(mode.chunkSize)) {
-                    // --- sweep this chunk (with in-chunk timeout retries)
-                    _state.update { it.copy(phase = ScanPhase.SWEEP, retrying = 0) }
+            var resolvedTotal = 0
+            var neighborResolved = 0
+
+            fun publishProgress() {
+                val now = System.nanoTime() / 1_000_000
+                val elapsed = ((now - startedAt) / 1000).toInt()
+                val resolvedAll = resolvedTotal + neighborResolved
+                val rate = if (elapsed >= 2 && resolvedAll > 0)
+                    resolvedAll / elapsed else 0
+                val remaining = (targets.size - resolvedTotal).coerceAtLeast(0)
+                _state.update {
+                    it.copy(
+                        resolvedDone = maxOf(it.resolvedDone, resolvedTotal),
+                        neighborDone = maxOf(it.neighborDone, neighborResolved),
+                        sweepOpen = openTotal,
+                        elapsedSeconds = elapsed,
+                        scanRatePerSec = rate,
+                        etaSeconds = if (rate > 0 && remaining > 0)
+                            remaining / rate else null,
+                        rejectedCounts = synchronized(rejected) { rejected.toMap() },
+                    )
+                }
+            }
+
+            suspend fun pass(passTargets: List<SampleTarget>, isNeighbor: Boolean) {
+                var checkedBase = 0
+                for (chunk in passTargets.chunked(mode.chunkSize)) {
+                    _state.update {
+                        it.copy(
+                            phase = if (isNeighbor) ScanPhase.NEIGHBOR
+                            else ScanPhase.SWEEP,
+                            retrying = 0,
+                        )
+                    }
+                    chunk.forEach { scannedIps.add(it.ip) }
                     var pending = chunk
                     val openTargets = LinkedHashMap<String, Pair<SampleTarget, Long?>>()
-                    var chunkSwept = 0
+                    val chunkResolvedBase =
+                        if (isNeighbor) neighborResolved else resolvedTotal
                     for (attempt in 0..mode.tcpRetries) {
                         if (pending.isEmpty()) break
                         if (attempt > 0) {
@@ -463,31 +519,31 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         val timeout = mode.tcpTimeoutMs + attempt * 700L
                         val outcomes = TcpSweep.sweep(
                             pending, 443, timeout, mode.tcpConcurrency,
+                            mode.launchesPerSecond,
                             isPaused = { pauseRequested },
-                        ) { doneInPass, _ ->
-                            // Monotonic: first pass counts up to the chunk
-                            // size; retry passes keep it there.
-                            val swept = if (attempt == 0) doneInPass else chunk.size
-                            if (swept > chunkSwept) chunkSwept = swept
-                            val checked = checkedBase + chunkSwept
-                            val now = System.nanoTime() / 1_000_000
-                            var rate = _state.value.scanRatePerSec
-                            var eta = _state.value.etaSeconds
-                            if (now - lastRateAt >= 1000) {
-                                rate = ((checked - lastRateDone) * 1000 /
-                                    (now - lastRateAt)).toInt()
-                                eta = if (rate > 0) {
-                                    (targets.size - checked).coerceAtLeast(0) / rate
-                                } else null
-                                lastRateAt = now; lastRateDone = checked
+                        ) { doneInPass, openInPass ->
+                            // Resolved during sweep = finished minus the
+                            // opens still awaiting verification.
+                            val sweptResolved = if (attempt == 0)
+                                (doneInPass - openInPass).coerceAtLeast(0)
+                            else (chunk.size - openTargets.size).coerceAtLeast(0)
+                            val value = chunkResolvedBase + sweptResolved
+                            if (isNeighbor) {
+                                if (value > neighborResolved) neighborResolved = value
+                            } else if (value > resolvedTotal) {
+                                resolvedTotal = value
                             }
                             _state.update {
                                 it.copy(
-                                    sweepDone = maxOf(it.sweepDone, checked),
-                                    sweepOpen = openTotal + openTargets.size,
-                                    scanRatePerSec = rate, etaSeconds = eta,
+                                    sweepDone = maxOf(
+                                        it.sweepDone,
+                                        if (isNeighbor) it.sweepDone
+                                        else checkedBase +
+                                            if (attempt == 0) doneInPass else chunk.size
+                                    ),
                                 )
                             }
+                            publishProgress()
                         }
                         val retry = mutableListOf<SampleTarget>()
                         for (outcome in outcomes) {
@@ -505,94 +561,167 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                         pending = retry
                     }
                     openTotal += openTargets.size
-                    _state.update {
-                        it.copy(
-                            sweepDone = maxOf(it.sweepDone, checkedBase + chunk.size),
-                            sweepOpen = openTotal, retrying = 0,
-                            rejectedCounts = synchronized(rejected) { rejected.toMap() },
-                        )
-                    }
+                    _state.update { it.copy(retrying = 0) }
+                    publishProgress()
 
-                    // --- verify this chunk's open IPs (TLS + real HTTP)
                     if (openTargets.isNotEmpty()) {
                         _state.update {
                             it.copy(
-                                phase = ScanPhase.VERIFY,
+                                phase = if (isNeighbor) ScanPhase.NEIGHBOR
+                                else ScanPhase.VERIFY,
                                 verifyTotal = it.verifyTotal + openTargets.size,
                             )
                         }
-                        val semaphore = Semaphore(mode.verifyConcurrency)
                         val batch = mutableListOf<ResultEntity>()
+                        val retryVerify =
+                            mutableListOf<Pair<SampleTarget, Long?>>()
+
+                        suspend fun verifyOne(
+                            target: SampleTarget,
+                            tcpMs: Long?,
+                            attempts: Int,
+                            allowRetry: Boolean,
+                        ) {
+                            var result = Stage1Probe.probe(
+                                target, domain, path, mode, tcpMs, attempts
+                            )
+                            if (isNeighbor) result = result.copy(neighbor = true)
+                            val retryable = result.reason in setOf(
+                                RejectReason.TLS_HANDSHAKE,
+                                RejectReason.HTTP_TIMEOUT,
+                                RejectReason.UNKNOWN,
+                            )
+                            if (!result.isCandidate && allowRetry && retryable &&
+                                mode.verifyRetries > 0
+                            ) {
+                                // One quiet retry before rejecting an IP
+                                // whose port answered: DPI resets are not
+                                // proof of death.
+                                synchronized(retryVerify) {
+                                    retryVerify.add(target to tcpMs)
+                                }
+                                return
+                            }
+                            if (result.isCandidate) {
+                                val ping = PingProbe.measure(target.ip)
+                                if (ping != null) {
+                                    result = Scoring.rescore(
+                                        result.copy(
+                                            pingMs = ping.medianMs,
+                                            pingJitterMs = ping.jitterMs,
+                                            pingLossPercent = ping.lossPercent,
+                                        )
+                                    )
+                                }
+                                val snapshot = synchronized(found) {
+                                    found.removeAll { it.ip == result.ip }
+                                    found.add(result)
+                                    found.sortedWith(
+                                        compareByDescending<ProbeResult> { it.score }
+                                            .thenBy { it.pingMs ?: Long.MAX_VALUE }
+                                    )
+                                }
+                                _state.update { it.copy(results = snapshot) }
+                            } else {
+                                synchronized(rejected) {
+                                    rejected.merge(result.reason, 1, Int::plus)
+                                }
+                            }
+                            synchronized(batch) {
+                                batch.add(ResultEntity.from(sessionId, result))
+                            }
+                            if (isNeighbor) neighborResolved++ else resolvedTotal++
+                            _state.update {
+                                it.copy(verifyDone = it.verifyDone + 1)
+                            }
+                            publishProgress()
+                        }
+
+                        val semaphore = Semaphore(mode.verifyConcurrency)
                         coroutineScope {
                             openTargets.values.map { (target, tcpMs) ->
                                 async {
+                                    while (pauseRequested) delay(200)
                                     semaphore.withPermit {
-                                        while (pauseRequested) delay(200)
-                                        var result = Stage1Probe.probe(
-                                            target, domain, path, mode, tcpMs
-                                        )
-                                        if (result.isCandidate) {
-                                            // Honest ping, low concurrency,
-                                            // then re-score on it.
-                                            val ping = PingProbe.measure(target.ip)
-                                            if (ping != null) {
-                                                result = Scoring.rescore(
-                                                    result.copy(pingMs = ping)
-                                                )
-                                            }
-                                            val snapshot = synchronized(found) {
-                                                found.add(result)
-                                                found.sortedWith(
-                                                    compareByDescending<ProbeResult> { it.score }
-                                                        .thenBy { it.pingMs ?: Long.MAX_VALUE }
-                                                )
-                                            }
-                                            _state.update {
-                                                it.copy(
-                                                    results = snapshot,
-                                                    verifyDone = it.verifyDone + 1,
-                                                )
-                                            }
-                                        } else {
-                                            synchronized(rejected) {
-                                                rejected.merge(result.reason, 1, Int::plus)
-                                            }
-                                            _state.update {
-                                                it.copy(verifyDone = it.verifyDone + 1)
-                                            }
-                                        }
-                                        synchronized(batch) {
-                                            batch.add(ResultEntity.from(sessionId, result))
-                                        }
+                                        verifyOne(target, tcpMs, 1, allowRetry = true)
                                     }
                                 }
                             }.awaitAll()
                         }
-                        flushBatch(batch)
-                        _state.update {
-                            it.copy(
-                                rejectedCounts =
-                                    synchronized(rejected) { rejected.toMap() }
-                            )
+                        if (retryVerify.isNotEmpty()) {
+                            _state.update { it.copy(retrying = retryVerify.size) }
+                            val retrySemaphore = Semaphore(2)
+                            coroutineScope {
+                                retryVerify.map { (target, tcpMs) ->
+                                    async {
+                                        while (pauseRequested) delay(200)
+                                        retrySemaphore.withPermit {
+                                            verifyOne(target, tcpMs, 2, allowRetry = false)
+                                        }
+                                    }
+                                }.awaitAll()
+                            }
+                            _state.update { it.copy(retrying = 0) }
                         }
+                        flushBatch(batch)
+                    }
+                    // Chunk fully resolved, whatever path each target took.
+                    val chunkEnd = chunkResolvedBase + chunk.size
+                    if (isNeighbor) {
+                        if (chunkEnd > neighborResolved) neighborResolved = chunkEnd
+                    } else if (chunkEnd > resolvedTotal) {
+                        resolvedTotal = chunkEnd
                     }
                     checkedBase += chunk.size
+                    publishProgress()
                     ScanService.update(
                         appContext,
-                        "$checkedBase / ${targets.size} · " +
+                        "${_state.value.resolvedDone} / ${targets.size} · " +
                             "${_state.value.results.size} candidates"
                     )
+                }
+            }
+
+            try {
+                pass(targets, isNeighbor = neighborOnly)
+                if (neighborOnly) {
+                    // Manual neighbour scan: its own total is the headline.
+                    resolvedTotal = neighborResolved
+                    neighborResolved = 0
+                } else if (autoNeighbor && found.isNotEmpty()) {
+                    val cap = minOf(400, maxOf(120, targets.size / 5))
+                    val neighbors = Sampler.neighbors(
+                        hits = synchronized(found) { found.toList() },
+                        alreadyScanned = scannedIps,
+                        cap = cap,
+                    )
+                    if (neighbors.isNotEmpty()) {
+                        _state.update {
+                            it.copy(
+                                phase = ScanPhase.NEIGHBOR,
+                                neighborTotal = neighbors.size,
+                                neighborDone = 0,
+                            )
+                        }
+                        log("neighbor expansion targets=${neighbors.size}")
+                        pass(neighbors, isNeighbor = true)
+                    }
                 }
                 settingsStore.saveCheckpoint(null)
                 val finalState = _state.value
                 dao.updateSession(
-                    sessionId, finalState.total, finalState.results.size,
+                    sessionId,
+                    finalState.total + finalState.neighborTotal,
+                    finalState.results.size,
                     "done", System.currentTimeMillis()
                 )
                 _state.update {
                     it.copy(
                         scanning = false, paused = false, hasCheckpoint = false,
-                        phase = ScanPhase.DONE, sweepDone = targets.size,
+                        phase = ScanPhase.DONE,
+                        resolvedDone = targets.size,
+                        sweepDone = targets.size,
+                        neighborDone = it.neighborTotal,
                         etaSeconds = null, retrying = 0,
                         rejectedCounts = synchronized(rejected) { rejected.toMap() },
                     )
@@ -607,13 +736,13 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                 withContext(NonCancellable) {
                     val current = _state.value
                     dao.updateSession(
-                        sessionId, current.sweepDone, current.results.size,
+                        sessionId, current.resolvedDone, current.results.size,
                         "stopped", System.currentTimeMillis()
                     )
                     _state.update {
                         it.copy(scanning = false, paused = false, phase = ScanPhase.IDLE)
                     }
-                    log("scan stopped checked=${current.sweepDone}/${current.total} " +
+                    log("scan stopped checked=${current.resolvedDone}/${current.total} " +
                         "candidates=${current.results.size}")
                 }
             } catch (e: Exception) {
@@ -757,6 +886,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
                             downloadMbps = outcome.downloadMbps,
                             uploadMbps = outcome.uploadMbps,
                             speedError = outcome.error,
+                            bytesIn = existing.bytesIn + outcome.bytesIn,
+                            bytesOut = existing.bytesOut + outcome.bytesOut,
                         )),
                     )
                 }
@@ -782,6 +913,8 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
             _state.update {
                 it.copy(
                     results = results, total = results.size,
+                    resolvedDone = results.size,
+                    neighborDone = 0, neighborTotal = 0,
                     sweepDone = results.size, sweepOpen = results.size,
                     verifyDone = results.size, verifyTotal = results.size,
                     phase = ScanPhase.DONE, stage2Results = emptyMap(),
@@ -803,6 +936,7 @@ class ScannerViewModel(application: Application) : AndroidViewModel(application)
         _state.update {
             it.copy(
                 results = emptyList(), total = 0, sweepDone = 0, sweepOpen = 0,
+                resolvedDone = 0, neighborDone = 0, neighborTotal = 0,
                 verifyDone = 0, verifyTotal = 0, rejectedCounts = emptyMap(),
                 stage2Results = emptyMap(), phase = ScanPhase.IDLE,
             )

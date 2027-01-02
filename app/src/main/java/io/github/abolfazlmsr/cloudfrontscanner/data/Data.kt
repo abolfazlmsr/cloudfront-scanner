@@ -50,6 +50,9 @@ data class AppSettings(
     val stage2Concurrency: Int = 4,
     /** Speed-test transfer size per direction, KB. */
     val speedSizeKb: Int = 1024,
+    /** After the main pass, probe neighbours of verified hits. Edge IPs
+     *  cluster, so this is where most extra finds come from. */
+    val neighborAuto: Boolean = true,
 ) {
     companion object {
         const val DEFAULT_DOMAIN = "d7uri8nf7uskq.cloudfront.net"
@@ -75,6 +78,7 @@ class SettingsStore(private val context: Context) {
         val ipFamily = stringPreferencesKey("ip_family")
         val stage2Concurrency = longPreferencesKey("stage2_concurrency")
         val speedSizeKb = longPreferencesKey("speed_size_kb")
+        val neighborAuto = booleanPreferencesKey("neighbor_auto")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -91,6 +95,7 @@ class SettingsStore(private val context: Context) {
             ipFamily = prefs[Keys.ipFamily]?.takeIf { it in setOf("v4", "v6", "both") } ?: "v4",
             stage2Concurrency = (prefs[Keys.stage2Concurrency] ?: 4L).toInt().coerceIn(1, 16),
             speedSizeKb = (prefs[Keys.speedSizeKb] ?: 1024L).toInt().coerceIn(64, 10_240),
+            neighborAuto = prefs[Keys.neighborAuto] ?: true,
         )
     }
 
@@ -112,6 +117,7 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.ipFamily] = next.ipFamily
             prefs[Keys.stage2Concurrency] = next.stage2Concurrency.toLong()
             prefs[Keys.speedSizeKb] = next.speedSizeKb.toLong()
+            prefs[Keys.neighborAuto] = next.neighborAuto
         }
         } finally {
             updateMutex.unlock()
@@ -186,7 +192,7 @@ class RangesRepository(
             .build()
         val request = Request.Builder()
             .url(RangesParser.SOURCE_URL)
-            .header("User-Agent", "CloudFrontScanner/1.2")
+            .header("User-Agent", "CloudFrontScanner/2.0")
             .apply { current.etag?.let { header("If-None-Match", it) } }
             .build()
         try {
@@ -269,6 +275,9 @@ data class ResultEntity(
     val checkedAt: Long,
     val port: Int = 443,
     val pingMs: Long? = null,
+    val pingJitterMs: Long? = null,
+    val pingLossPercent: Int = 0,
+    val neighbor: Boolean = false,
 ) {
     fun toProbe(): ProbeResult = ProbeResult(
         ip = ip, cidr = cidr, region = region, ipv6 = ipv6,
@@ -279,7 +288,8 @@ data class ResultEntity(
         reason = runCatching { RejectReason.valueOf(reason) }
             .getOrDefault(RejectReason.UNKNOWN),
         score = score, attempts = attempts, checkedAtMillis = checkedAt,
-        port = port, pingMs = pingMs,
+        port = port, pingMs = pingMs, pingJitterMs = pingJitterMs,
+        pingLossPercent = pingLossPercent, neighbor = neighbor,
     )
 
     companion object {
@@ -291,6 +301,8 @@ data class ResultEntity(
             alpn = r.alpn, tlsVersion = r.tlsVersion, grade = r.grade.name,
             reason = r.reason.name, score = r.score, attempts = r.attempts,
             checkedAt = r.checkedAtMillis, port = r.port, pingMs = r.pingMs,
+            pingJitterMs = r.pingJitterMs, pingLossPercent = r.pingLossPercent,
+            neighbor = r.neighbor,
         )
     }
 }
@@ -317,7 +329,7 @@ interface ScanDao {
     suspend fun deleteSession(sessionId: Long)
 }
 
-@Database(entities = [SessionEntity::class, ResultEntity::class], version = 4, exportSchema = false)
+@Database(entities = [SessionEntity::class, ResultEntity::class], version = 5, exportSchema = false)
 abstract class ScanDatabase : RoomDatabase() {
     abstract fun dao(): ScanDao
 
@@ -326,7 +338,7 @@ abstract class ScanDatabase : RoomDatabase() {
         fun get(context: Context): ScanDatabase = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, ScanDatabase::class.java, "scans.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }
@@ -350,5 +362,13 @@ private val MIGRATION_2_3 = object : Migration(2, 3) {
 private val MIGRATION_3_4 = object : Migration(3, 4) {
     override fun migrate(db: SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE results ADD COLUMN pingMs INTEGER")
+    }
+}
+
+private val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE results ADD COLUMN pingJitterMs INTEGER")
+        db.execSQL("ALTER TABLE results ADD COLUMN pingLossPercent INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE results ADD COLUMN neighbor INTEGER NOT NULL DEFAULT 0")
     }
 }

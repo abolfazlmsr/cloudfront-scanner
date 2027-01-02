@@ -13,7 +13,11 @@ object Scoring {
         val pop = !r.cfPop.isNullOrBlank()
         val id = !r.cfId.isNullOrBlank()
         val cache = r.xCache?.contains("cloudfront", ignoreCase = true) == true
-        return (pop && id) || (via && (pop || id)) || (cache && id)
+        val server = r.server?.contains("cloudfront", ignoreCase = true) == true
+        val signals = listOf(pop, id, via, cache, server).count { it }
+        // Any two independent CloudFront signals; a single spoofable
+        // header is not evidence.
+        return signals >= 2 && (pop || id)
     }
 
     fun grade(r: ProbeResult): ProbeResult {
@@ -50,7 +54,7 @@ object Scoring {
         var s = when (grade) {
             Grade.A -> 55
             Grade.B -> 40
-            Grade.C -> 25
+            Grade.C -> 15
             Grade.REJECTED -> 0
         }
         val ping = r.pingMs ?: r.tcpMs ?: return s
@@ -64,6 +68,11 @@ object Scoring {
             ping <= 800 -> 6
             else -> 0
         }
+        // Instability costs a little: same median, worse jitter/loss
+        // should rank below a steady IP.
+        val jitter = r.pingJitterMs ?: 0
+        if (jitter > 120) s -= 6 else if (jitter > 60) s -= 3
+        if (r.pingLossPercent >= 34) s -= 8 else if (r.pingLossPercent > 0) s -= 4
         return s.coerceIn(0, 100)
     }
 

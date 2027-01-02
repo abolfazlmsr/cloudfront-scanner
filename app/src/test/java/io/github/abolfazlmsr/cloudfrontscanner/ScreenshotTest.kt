@@ -37,14 +37,14 @@ class ScreenshotTest {
                 ipv6 = false, tcpMs = 42, tlsMs = 68, ttfbMs = 90, totalMs = 180, pingMs = 48,
                 httpStatus = 206, cfPop = "FRA56-P1", cfId = "abc==",
                 via = "1.1 x.cloudfront.net (CloudFront)",
-                grade = Grade.A, reason = RejectReason.NONE, score = 94,
+                grade = Grade.A, reason = RejectReason.NONE, score = 94, pingJitterMs = 14,
             ),
             ProbeResult(
                 ip = "52.84.12.7", cidr = "52.84.0.0/16", region = "GLOBAL",
                 ipv6 = false, tcpMs = 80, tlsMs = 120, ttfbMs = 150, totalMs = 340, pingMs = 96,
                 httpStatus = 200, cfPop = "AMS58-P2", cfId = "def==",
                 via = "1.1 y.cloudfront.net (CloudFront)",
-                grade = Grade.A, reason = RejectReason.NONE, score = 82,
+                grade = Grade.A, reason = RejectReason.NONE, score = 82, pingJitterMs = 31, neighbor = true,
             ),
             ProbeResult(
                 ip = "54.230.9.3", cidr = "54.230.0.0/16", region = "GLOBAL",
@@ -59,7 +59,8 @@ class ScreenshotTest {
             snapshot = RangesSnapshot("1798783025", "2027-01-01", ranges),
             selectedRanges = ranges.filter { !it.ipv6 }.map { it.cidr }.toSet(),
             phase = ScanPhase.DONE,
-            total = 2000, sweepDone = 2000, sweepOpen = 148,
+            total = 2000, sweepDone = 2000, sweepOpen = 148, resolvedDone = 2000,
+            neighborDone = 212, neighborTotal = 212, elapsedSeconds = 74,
             verifyDone = 148, verifyTotal = 148,
             results = results,
             rejectedCounts = mapOf(
@@ -71,10 +72,10 @@ class ScreenshotTest {
             stage2Results = mapOf(
                 "23.228.249.10" to Stage2Result(
                     ip = "23.228.249.10", wsUpgradeOk = true, tunnelOk = true,
-                    stats = Stage2Stats(3, 3, 210, 18, 0),
+                    stats = Stage2Stats(3, 3, 92, 9, 0),
                     downloadMbps = 24.6, uploadMbps = 9.8,
                     bytesIn = 1_572_864, bytesOut = 1_048_576,
-                    samplesMs = listOf(198, 210, 224),
+                    samplesMs = listOf(86, 92, 104), connectMs = 164,
                 )
             ),
             stage2Done = 1, stage2Total = 3,
@@ -89,13 +90,13 @@ class ScreenshotTest {
 
     @Test fun rangesFaDark() {
         paparazzi.snapshot(name = "ranges-fa-dark") {
-            ScannerPreview(fakeState("fa"), dark = true, tab = 1)
+            ScannerPreview(fakeState("fa"), dark = true, tab = 2)
         }
     }
 
     @Test fun resultsFaDark() {
         paparazzi.snapshot(name = "results-fa-dark") {
-            ScannerPreview(fakeState("fa"), dark = true, tab = 2)
+            ScannerPreview(fakeState("fa"), dark = true, tab = 1)
         }
     }
 
@@ -116,7 +117,7 @@ class ScreenshotTest {
             ScannerPreview(
                 fakeState("fa").copy(
                     scanning = true, phase = ScanPhase.VERIFY,
-                    sweepDone = 1250, total = 2000, sweepOpen = 96,
+                    sweepDone = 1400, total = 2000, sweepOpen = 96, resolvedDone = 1250, elapsedSeconds = 31,
                     verifyDone = 71, verifyTotal = 96,
                     scanRatePerSec = 86, etaSeconds = 9, retrying = 0,
                 ),
@@ -127,7 +128,7 @@ class ScreenshotTest {
 
     @Test fun rangesEnLight() {
         paparazzi.snapshot(name = "ranges-en-light") {
-            ScannerPreview(fakeState("en"), dark = false, tab = 1)
+            ScannerPreview(fakeState("en"), dark = false, tab = 2)
         }
     }
 
@@ -139,7 +140,7 @@ class ScreenshotTest {
 
     @Test fun resultsEnLight() {
         paparazzi.snapshot(name = "results-en-light") {
-            ScannerPreview(fakeState("en"), dark = false, tab = 2)
+            ScannerPreview(fakeState("en"), dark = false, tab = 1)
         }
     }
 }

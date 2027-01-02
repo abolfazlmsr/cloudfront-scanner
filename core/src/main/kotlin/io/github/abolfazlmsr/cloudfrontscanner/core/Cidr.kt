@@ -154,21 +154,70 @@ object Sampler {
             .distinctBy { it.second.toString() }
         if (parsed.isEmpty()) return emptyList()
 
+        // Family split: IPv6 prefixes are astronomically larger, so any
+        // size-based weight lets them swallow a "both" scan whole (v1.x
+        // bug). With both families selected, IPv4 gets 70% of the budget
+        // and IPv6 30%; a single-family selection gets everything.
+        val v4 = parsed.filter { !it.second.ipv6 }
+        val v6 = parsed.filter { it.second.ipv6 }
+        val budgets = when {
+            v4.isEmpty() -> listOf(v6 to totalBudget)
+            v6.isEmpty() -> listOf(v4 to totalBudget)
+            else -> {
+                val v6Budget = (totalBudget * 3 / 10).coerceAtLeast(1)
+                listOf(v4 to (totalBudget - v6Budget), v6 to v6Budget)
+            }
+        }
         val rng = Random(seed)
+        val seen = HashSet<String>()
+        val out = ArrayList<SampleTarget>(totalBudget)
+        for ((family, budget) in budgets) {
+            sampleFamily(family, budget, perRangeCap, rng, seen, out)
+        }
+        // Top-up: dedupe/overlap removal must not shrink the scan below
+        // the count the user asked for. Keep drawing (respecting caps)
+        // until the budget is met or the ranges are exhausted.
+        var guard = 0
+        while (out.size < totalBudget && guard < 6) {
+            guard++
+            val before = out.size
+            val counts = out.groupingBy { it.cidr }.eachCount()
+            val room = parsed.filter { (range, cidr) ->
+                val cap = minOf(perRangeCap.toLong(), cidr.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong()))
+                (counts[range.cidr] ?: 0) < cap
+            }
+            if (room.isEmpty()) break
+            sampleFamily(room, totalBudget - out.size, perRangeCap, rng, seen, out)
+            if (out.size == before) break
+        }
+        return out.shuffled(Random(seed xor 0x5DEECE66DL))
+    }
+
+    private fun sampleFamily(
+        parsed: List<Pair<IpRange, Cidr>>,
+        totalBudget: Int,
+        perRangeCap: Int,
+        rng: Random,
+        seen: HashSet<String>,
+        out: MutableList<SampleTarget>,
+    ) {
+        if (parsed.isEmpty() || totalBudget <= 0) return
+        // Weight by host-bit count, not raw size: a /15 deserves more
+        // probes than a /24, but not 500x more, and a /36 IPv6 range
+        // must not outweigh every IPv4 range combined.
         val weights = parsed.map { (_, cidr) ->
-            val sizeDouble = cidr.size.toDouble().coerceAtLeast(1.0)
-            kotlin.math.sqrt(sizeDouble)
+            val hostBits = cidr.bits - cidr.prefixLength
+            1.0 + hostBits.coerceAtMost(40) / 4.0
         }
         val weightSum = weights.sum()
         val quotas = IntArray(parsed.size)
         var assigned = 0
         for (i in parsed.indices) {
+            val cap = minOf(perRangeCap.toLong(), parsed[i].second.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong())).toInt()
             val fair = (totalBudget * weights[i] / weightSum).toInt()
-            quotas[i] = fair.coerceIn(0, perRangeCap)
+            quotas[i] = fair.coerceIn(0, cap)
             assigned += quotas[i]
         }
-        // Guarantee at least one probe per selected range when budget allows,
-        // then hand out the remainder round-robin in seeded order.
         val order = parsed.indices.shuffled(rng)
         if (totalBudget >= parsed.size) {
             for (i in order) {
@@ -180,20 +229,18 @@ object Sampler {
             var progressed = false
             for (i in order) {
                 if (assigned >= totalBudget) break
-                if (quotas[i] < perRangeCap) { quotas[i]++; assigned++; progressed = true }
+                val cap = minOf(perRangeCap.toLong(), parsed[i].second.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong())).toInt()
+                if (quotas[i] < cap) { quotas[i]++; assigned++; progressed = true }
             }
             if (!progressed) break
             guard++
         }
 
-        val seen = HashSet<String>()
-        val out = ArrayList<SampleTarget>(minOf(totalBudget, parsed.size * perRangeCap))
         for (i in parsed.indices) {
             val (range, cidr) = parsed[i]
             val want = quotas[i]
             if (want <= 0) continue
             val offsets = HashSet<BigInteger>()
-            // For small ranges enumerate deterministically instead of guessing.
             val sizeLong = if (cidr.size <= BigInteger.valueOf(4096)) cidr.size.toLong() else -1L
             var tries = 0
             while (offsets.size < want && tries < want * 30 + 30) {
@@ -209,7 +256,6 @@ object Sampler {
                         BigInteger(1, bytes).mod(cidr.size)
                     }
                 }
-                // Skip network/broadcast for IPv4 ranges larger than /31.
                 if (!cidr.ipv6 && cidr.prefixLength < 31 &&
                     (offset == BigInteger.ZERO || offset == cidr.size - BigInteger.ONE)
                 ) continue
@@ -222,7 +268,52 @@ object Sampler {
                 }
             }
         }
-        return out.shuffled(Random(seed xor 0x5DEECE66DL))
+    }
+
+    /**
+     * Neighbour targets around verified hits. Edge IPs cluster in blocks,
+     * so addresses next to a proven hit are far likelier to answer than
+     * another random draw — this is the single biggest yield lever the
+     * reference scanners have. Already-scanned addresses are excluded and
+     * the total is capped.
+     */
+    fun neighbors(
+        hits: List<ProbeResult>,
+        alreadyScanned: Set<String>,
+        cap: Int,
+        radius: Int = 24,
+    ): List<SampleTarget> {
+        if (hits.isEmpty() || cap <= 0) return emptyList()
+        val out = LinkedHashMap<String, SampleTarget>()
+        val ordered = hits.sortedByDescending { it.score }
+        // Widen gradually: +-1..4 for every hit first, then farther rings,
+        // so the cap is spent near the best hits, not on one block.
+        for (ring in 1..radius) {
+            for (hit in ordered) {
+                if (out.size >= cap) return out.values.toList()
+                for (delta in intArrayOf(-ring, ring)) {
+                    val ip = shiftAddress(hit.ip, delta) ?: continue
+                    if (ip in alreadyScanned || ip in out) continue
+                    out[ip] = SampleTarget(ip, hit.cidr, hit.region, hit.ipv6)
+                    if (out.size >= cap) return out.values.toList()
+                }
+            }
+        }
+        return out.values.toList()
+    }
+
+    private fun shiftAddress(ip: String, delta: Int): String? {
+        val (value, ipv6) = Cidr.parseAddress(ip) ?: return null
+        val shifted = value + BigInteger.valueOf(delta.toLong())
+        if (shifted < BigInteger.ZERO) return null
+        if (!ipv6) {
+            // Stay inside the same /24: neighbours across a block edge
+            // belong to a different allocation.
+            if (shifted.shiftRight(8) != value.shiftRight(8)) return null
+            val last = shifted.and(BigInteger.valueOf(0xff)).toInt()
+            if (last == 0 || last == 255) return null
+        }
+        return Cidr.formatAddress(shifted, ipv6)
     }
 
     /**
