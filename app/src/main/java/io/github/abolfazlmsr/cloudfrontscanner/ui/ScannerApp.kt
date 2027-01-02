@@ -1146,7 +1146,6 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
                     Row(
                         Modifier,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val filters = listOf(
                             ResultFilter.ALL to s.filterAll,
