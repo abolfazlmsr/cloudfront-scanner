@@ -1101,7 +1101,7 @@ private fun ResultsTab(state: UiState, s: Strings, vm: ScannerActions, goScan: (
                     Row(Modifier.fillMaxWidth()) {
                         HeroStat(s.found, fmt(state.results.size), Modifier.weight(1f))
                         HeroStat(
-                            "${s.qualityExcellent}+${s.qualityGood}",
+                            s.excellentGood,
                             fmt(state.results.count {
                                 it.quality() == Quality.EXCELLENT ||
                                     it.quality() == Quality.GOOD
