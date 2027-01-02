@@ -183,8 +183,7 @@ object Sampler {
             val before = out.size
             val counts = out.groupingBy { it.cidr }.eachCount()
             val room = parsed.filter { (range, cidr) ->
-                val cap = minOf(perRangeCap.toLong(), cidr.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong()))
-                (counts[range.cidr] ?: 0) < cap
+                (counts[range.cidr] ?: 0) < capOf(cidr, perRangeCap)
             }
             if (room.isEmpty()) break
             sampleFamily(room, totalBudget - out.size, perRangeCap, rng, seen, out)
@@ -192,6 +191,11 @@ object Sampler {
         }
         return out.shuffled(Random(seed xor 0x5DEECE66DL))
     }
+
+    /** Per-range cap without overflowing on huge IPv6 prefixes. */
+    private fun capOf(cidr: Cidr, perRangeCap: Int): Int =
+        if (cidr.size > BigInteger.valueOf(perRangeCap.toLong())) perRangeCap
+        else cidr.size.toInt()
 
     private fun sampleFamily(
         parsed: List<Pair<IpRange, Cidr>>,
@@ -213,7 +217,7 @@ object Sampler {
         val quotas = IntArray(parsed.size)
         var assigned = 0
         for (i in parsed.indices) {
-            val cap = minOf(perRangeCap.toLong(), parsed[i].second.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong())).toInt()
+            val cap = capOf(parsed[i].second, perRangeCap)
             val fair = (totalBudget * weights[i] / weightSum).toInt()
             quotas[i] = fair.coerceIn(0, cap)
             assigned += quotas[i]
@@ -229,7 +233,7 @@ object Sampler {
             var progressed = false
             for (i in order) {
                 if (assigned >= totalBudget) break
-                val cap = minOf(perRangeCap.toLong(), parsed[i].second.size.toLong().coerceAtMost(Int.MAX_VALUE.toLong())).toInt()
+                val cap = capOf(parsed[i].second, perRangeCap)
                 if (quotas[i] < cap) { quotas[i]++; assigned++; progressed = true }
             }
             if (!progressed) break
